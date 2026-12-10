@@ -71,6 +71,7 @@ const ItemSchema = new Schema(
   {
     description: String,
     sacCode: String,
+    hsn: { type: String, default: "" },
     quantity: Number,
     rate: Number,
     discount: { type: Number, default: 0 },

@@ -5,6 +5,7 @@ import { fromPaise, toPaise } from "@/lib/payments-math";
 import { stateName } from "@/lib/gst-states";
 import type { CsvInvoice } from "@/lib/invoice-csv";
 import { Invoice, type InvoiceDoc } from "@/models/billing";
+import { Payment } from "@/models/payment";
 import { idString } from "@/lib/utils";
 import type { Role } from "@/types";
 
@@ -47,6 +48,7 @@ function toView(r: Row) {
     items: (r.items ?? []).map((i) => ({
       description: i.description ?? "",
       sacCode: i.sacCode ?? "",
+      hsn: i.hsn ?? "",
       quantity: Number(i.quantity ?? 0),
       rate: Number(i.rate ?? 0),
       discount: Number(i.discount ?? 0),
@@ -73,6 +75,9 @@ function toView(r: Row) {
     notes: r.notes || "",
     voidedAt: r.voidedAt ? new Date(r.voidedAt).toISOString() : null,
     voidReason: r.voidReason || "",
+    amountReceived: 0,
+    balanceDue: Number(r.grandTotal ?? 0),
+    paymentStatus: "UNPAID" as "UNPAID" | "PARTIAL" | "PAID",
   };
 }
 
@@ -100,7 +105,16 @@ export async function getInvoiceById(id: string, role: Role) {
     const at = new Date(row.invoiceDate).getTime();
     if (at < range.start.getTime() || at >= range.end.getTime()) return null;
   }
-  return toView(row);
+  const view = toView(row);
+  if (row.paymentId && row.status !== "VOID") {
+    const payment = await Payment.findById(row.paymentId).select("amount voidedAt").lean();
+    if (payment && !payment.voidedAt) {
+      view.amountReceived = Number(payment.amount ?? 0);
+      view.balanceDue = Math.max(0, Math.round((view.grandTotal - view.amountReceived) * 100) / 100);
+      view.paymentStatus = view.balanceDue <= 0 ? "PAID" : view.amountReceived > 0 ? "PARTIAL" : "UNPAID";
+    }
+  }
+  return view;
 }
 
 export async function getInvoiceClientId(id: string) {

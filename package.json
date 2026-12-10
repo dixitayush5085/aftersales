@@ -6,7 +6,8 @@
     "dev": "next dev -p 3001",
     "build": "next build",
     "start": "next start",
-    "lint": "eslint"
+    "lint": "eslint",
+    "test:e2e": "tsx --test tests/e2e/*.test.ts"
   },
   "dependencies": {
     "@radix-ui/react-dialog": "^1.3.1",

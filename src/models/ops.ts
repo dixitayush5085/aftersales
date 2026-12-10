@@ -44,6 +44,8 @@ const InventoryItemSchema = new Schema(
     hsn: { type: String, default: "" },
     gstRate: { type: Number, default: 0, min: 0, max: 100 },
     basePricePaise: { type: Number, default: 0, min: 0 },
+    /** What the company paid, excluding GST. Visible to Admin only in the UI. */
+    purchaseCostPaise: { type: Number, default: null, min: 0 },
     /** Total ever received (stock-in plus positive adjustments). */
     quantity: { type: Number, required: true, min: 0 },
     /** Units available to sell right now. Never negative. */
@@ -90,6 +92,10 @@ const SaleLogSchema = new Schema(
   {
     clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
     userId: { type: Schema.Types.ObjectId, ref: "User", required: true, index: true },
+    /** User this seller reports to, copied at sale time. */
+    managerId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    /** Shared by every line saved from one "Add more" entry. */
+    saleGroupId: { type: Schema.Types.ObjectId, default: null, index: true },
     amount: { type: Number, required: true, min: 0 },
     units: { type: Number, default: 0, min: 0 },
     itemId: { type: Schema.Types.ObjectId, ref: "InventoryItem", default: null },
@@ -100,6 +106,13 @@ const SaleLogSchema = new Schema(
     source: { type: String, enum: ["admin_stock", "client_stock"], default: "client_stock" },
     /** Optional SKU or lot reference. */
     sku: { type: String, default: "" },
+    hsn: { type: String, default: "" },
+    /** "included" applies GST. "none" is a non-GST line. */
+    gstTreatment: { type: String, enum: ["included", "none"], default: "included" },
+    taxableAmount: { type: Number, default: null },
+    gstAmount: { type: Number, default: null },
+    voidedAt: { type: Date, default: null },
+    voidedById: { type: Schema.Types.ObjectId, ref: "User", default: null },
     /** Price snapshot when sold from stock, so later price edits never rewrite history. */
     unitBasePricePaise: { type: Number, default: null },
     gstRate: { type: Number, default: null },

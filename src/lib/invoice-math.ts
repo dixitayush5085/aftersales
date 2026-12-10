@@ -4,6 +4,8 @@ import { amountInWords } from "@/lib/amount-words";
 export type InvoiceLineInput = {
   description: string;
   sacCode: string;
+  /** Goods code. Services keep using sacCode. */
+  hsn?: string;
   quantity: number;
   /** Unit price in rupees, excluding GST. */
   rate: number;

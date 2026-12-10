@@ -8,7 +8,7 @@ import { isTrack, normalizeTrack, platformsForTrack, trackOf } from "@/lib/track
 import { istParts } from "@/lib/ist-date";
 import { clientProofUrl } from "@/lib/proof";
 import { validGstRate } from "@/lib/payments-math";
-import { recordCompanyStockSale } from "@/lib/record-company-sale";
+import { recordSaleLines, type SaleLineInput } from "@/lib/record-company-sale";
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/secret-box";
 import {
   assertCanAccessClient,
@@ -316,6 +316,8 @@ export async function logClientSale(
     /** Rupees per unit, excluding GST, when selling a stock item. */
     unitPrice?: number;
     sku?: string;
+    gstTreatment?: "included" | "none";
+    lines?: SaleLineInput[];
     notes: string;
     proofUrl?: string;
   },
@@ -327,14 +329,18 @@ export async function logClientSale(
   const notes = (data.notes || "").trim();
   const now = new Date();
 
-  if (data.itemId) {
-    const recorded = await recordCompanyStockSale({
+  const lines: SaleLineInput[] =
+    data.lines && data.lines.length
+      ? data.lines
+      : data.itemId
+        ? [{ itemId: data.itemId, units: Number(data.units), unitPrice: data.unitPrice, gstTreatment: data.gstTreatment }]
+        : [];
+
+  if (lines.length) {
+    const recorded = await recordSaleLines({
       clientId,
       actorId: user.id,
-      itemId: data.itemId,
-      units: Number(data.units),
-      unitPrice: data.unitPrice,
-      amount: data.amount,
+      lines,
       notes,
       proofUrl,
       now,

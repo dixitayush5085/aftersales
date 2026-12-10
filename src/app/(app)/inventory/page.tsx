@@ -111,6 +111,8 @@ export default async function InventoryPage({
                 ["30", summary.aging.d30],
                 ["60", summary.aging.d60],
                 ["90", summary.aging.d90],
+                ["180", summary.aging.d180],
+                ["365", summary.aging.d365],
               ] as const
             ).map(([days, row]) => (
               <Link

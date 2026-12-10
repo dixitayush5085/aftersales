@@ -59,6 +59,7 @@ function AddAdminStockDialog() {
                   quantity: Number(qty),
                   receivedOn: String(formData.get("receivedOn") ?? ""),
                   lotNotes: String(formData.get("notes") ?? ""),
+                  purchaseCost: formData.get("purchaseCost") ? Number(formData.get("purchaseCost")) : undefined,
                 });
                 toast.success(`Added ${res.sku} to company stock`);
                 setOpen(false);
@@ -124,6 +125,10 @@ function AddAdminStockDialog() {
                 ))}
               </select>
             </div>
+          </div>
+          <div className="space-y-1">
+            <Label>Purchase cost / unit (₹, admin only)</Label>
+            <Input name="purchaseCost" type="number" min={0} step="0.01" placeholder="Optional" />
           </div>
           <Input name="notes" placeholder="Notes (optional)" />
           <Button type="submit" className="w-full" disabled={pending}>

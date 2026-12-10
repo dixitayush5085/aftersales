@@ -33,6 +33,8 @@ export type LmsWebhookPayload = {
   address?: string;
   pincode?: string;
   gstStatus?: string;
+  gstin?: string;
+  companyName?: string;
   saleAmount?: number;
   salesAmount?: number;
   saleDate?: string;
@@ -165,7 +167,10 @@ export async function upsertConvertedClient(payload: LmsWebhookPayload) {
     address: payload.address ?? existing?.address ?? "",
     pincode: payload.pincode ?? existing?.pincode ?? "",
     gstStatus,
-    salesAmount: amount,
+    ...(payload.gstin ? { gstin: String(payload.gstin).trim().toUpperCase() } : {}),
+    ...(payload.companyName ? { companyName: String(payload.companyName).trim() } : {}),
+    // A replay must not replace a contract amount already stored for this client.
+    ...(existing ? {} : { salesAmount: amount }),
     saleDate: validSaleDate ?? existing?.saleDate ?? null,
     salesExecutiveId: payload.salesExecutiveId ?? existing?.salesExecutiveId ?? "",
     influencerId: payload.influencerId ?? existing?.influencerId ?? "",

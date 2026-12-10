@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useMemo, useState, useTransition } from "react";
 import { useRouter } from "next/navigation";
 import { toast } from "sonner";
 import { logClientSale } from "@/lib/actions/clients";
@@ -17,6 +17,17 @@ import { toPaise } from "@/lib/payments-math";
 
 type Sales = Awaited<ReturnType<typeof listClientSales>>;
 
+type Draft = {
+  key: string;
+  itemId: string;
+  units: string;
+  priceText: string;
+  gstOn: boolean;
+};
+
+const blank = (): Draft => ({ key: crypto.randomUUID(), itemId: "", units: "", priceText: "", gstOn: true });
+const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
+
 export function ClientSales({
   clientId,
   sales,
@@ -28,31 +39,39 @@ export function ClientSales({
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
-  const [saleKey, setSaleKey] = useState(0);
-  const [itemId, setItemId] = useState("");
-  const [units, setUnits] = useState("");
-  /** Empty means "use the item's base price". A string is a typed override. */
-  const [priceText, setPriceText] = useState("");
+  const [lines, setLines] = useState<Draft[]>([blank()]);
 
-  const item = items.find((entry) => entry.id === itemId) ?? null;
-  const priceValue = priceText !== "" ? priceText : item ? String(item.basePrice) : "";
-  const qty = Number(units);
-  const unitRupees = Number(priceValue);
-  const line =
-    item && Number.isFinite(unitRupees) && unitRupees >= 0 && Number.isInteger(qty) && qty > 0
-      ? linePricing(toPaise(unitRupees), item.gstRate, qty)
-      : null;
-  const overStock = Boolean(item && qty > item.remaining);
+  const priced = useMemo(
+    () =>
+      lines.map((line) => {
+        const item = items.find((entry) => entry.id === line.itemId) ?? null;
+        const priceValue = line.priceText !== "" ? line.priceText : item ? String(item.basePrice) : "";
+        const qty = Number(line.units);
+        const unitRupees = Number(priceValue);
+        const rate = item && line.gstOn ? item.gstRate : 0;
+        const calc =
+          item && Number.isFinite(unitRupees) && unitRupees >= 0 && Number.isInteger(qty) && qty > 0
+            ? linePricing(toPaise(unitRupees), rate, qty)
+            : null;
+        const general = !item && Number(priceValue) > 0 ? Number(priceValue) : 0;
+        return { line, item, priceValue, qty, calc, general, over: Boolean(item && qty > item.remaining) };
+      }),
+    [lines, items],
+  );
+  const overall = priced.reduce((sum, row) => sum + (row.calc ? row.calc.total : row.general), 0);
+  const blocked = priced.some((row) => row.over);
+
+  const patch = (key: string, next: Partial<Draft>) =>
+    setLines((rows) => rows.map((row) => (row.key === key ? { ...row, ...next } : row)));
 
   return (
-    <div className="grid gap-4 lg:grid-cols-[minmax(0,360px)_1fr]">
+    <div className="grid gap-4 lg:grid-cols-[minmax(0,440px)_1fr]">
       <Card>
         <CardHeader>
           <CardTitle className="text-sm">Log a sale</CardTitle>
         </CardHeader>
         <CardContent>
           <form
-            key={saleKey}
             className="space-y-3"
             action={(formData) => {
               start(async () => {
@@ -72,17 +91,25 @@ export function ClientSales({
                     proofUrl = body.url;
                   }
                   await logClientSale(clientId, {
-                    amount: item && line ? line.total : Number(priceValue || 0) || undefined,
-                    units: Number(units || 0),
-                    itemId: itemId || undefined,
-                    unitPrice: item && priceValue !== "" ? Number(priceValue) : undefined,
+                    units: 0,
                     notes: String(formData.get("notes") ?? ""),
                     proofUrl,
+                    lines: priced.map((row) =>
+                      row.item
+                        ? {
+                            itemId: row.item.id,
+                            units: row.qty,
+                            unitPrice: Number(row.priceValue),
+                            gstTreatment: row.line.gstOn ? "included" : "none",
+                          }
+                        : {
+                            amount: row.general,
+                            units: Number.isInteger(row.qty) ? row.qty : 0,
+                            gstTreatment: row.line.gstOn ? "included" : "none",
+                          },
+                    ),
                   });
-                  setSaleKey((key) => key + 1);
-                  setItemId("");
-                  setUnits("");
-                  setPriceText("");
+                  setLines([blank()]);
                   router.refresh();
                   toast.success("Sale logged");
                 } catch (error) {
@@ -91,61 +118,84 @@ export function ClientSales({
               });
             }}
           >
-            <div className="space-y-1">
-              <Label>Item</Label>
-              <select
-                value={itemId}
-                onChange={(e) => setItemId(e.target.value)}
-                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
-              >
-                <option value="">No SKU / General sale</option>
-                {items.map((entry) => (
-                  <option key={entry.id} value={entry.id}>
-                    {entry.sku} · {entry.name} · {formatInr(entry.basePrice)} · {entry.remaining} in stock
-                  </option>
-                ))}
-              </select>
-            </div>
-            <div className="grid grid-cols-2 gap-2">
-              <div className="space-y-1">
-                <Label>{item ? "Unit price (₹, excl. GST)" : "Sale amount (₹)"}</Label>
-                <Input
-                  type="number"
-                  min={0}
-                  step="0.01"
-                  placeholder={item ? "Unit price" : "Sale amount"}
-                  required
-                  value={priceValue}
-                  onChange={(e) => setPriceText(e.target.value)}
-                />
+            {priced.map((row, index) => (
+              <div key={row.line.key} className="space-y-2 rounded-xl border p-3">
+                <div className="flex items-center justify-between">
+                  <p className="text-xs font-medium text-muted-foreground">Line {index + 1}</p>
+                  {lines.length > 1 ? (
+                    <Button type="button" size="sm" variant="outline" onClick={() => setLines((rows) => rows.filter((entry) => entry.key !== row.line.key))}>
+                      Remove
+                    </Button>
+                  ) : null}
+                </div>
+                <div className="space-y-1">
+                  <Label>Item</Label>
+                  <select
+                    value={row.line.itemId}
+                    onChange={(e) => patch(row.line.key, { itemId: e.target.value, priceText: "" })}
+                    className={selectClass}
+                  >
+                    <option value="">No SKU / General sale</option>
+                    {items.map((entry) => (
+                      <option key={entry.id} value={entry.id}>
+                        {entry.sku} · {entry.name}
+                        {entry.hsn ? ` · HSN ${entry.hsn}` : ""} · {formatInr(entry.basePrice)} · {entry.remaining} in stock
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="space-y-1">
+                    <Label>{row.item ? "Unit price (₹, excl. GST)" : "Sale amount (₹)"}</Label>
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      required
+                      value={row.priceValue}
+                      onChange={(e) => patch(row.line.key, { priceText: e.target.value })}
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Units</Label>
+                    <Input
+                      type="number"
+                      min={row.item ? 1 : 0}
+                      max={row.item ? row.item.remaining : undefined}
+                      step={1}
+                      required={Boolean(row.item)}
+                      value={row.line.units}
+                      onChange={(e) => patch(row.line.key, { units: e.target.value })}
+                    />
+                  </div>
+                </div>
+                <label className="flex items-center gap-2 text-sm">
+                  <input
+                    type="checkbox"
+                    checked={row.line.gstOn}
+                    onChange={(e) => patch(row.line.key, { gstOn: e.target.checked })}
+                  />
+                  Charge GST{row.item ? ` (${row.item.gstRate}%)` : ""}
+                </label>
+                {row.calc ? (
+                  <p className={row.over ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
+                    {row.over
+                      ? `Only ${row.item?.remaining} in stock`
+                      : `Taxable ${formatInr(row.calc.base)} + GST ${formatInr(row.calc.gst)} = ${formatInr(row.calc.total)}`}
+                  </p>
+                ) : null}
               </div>
-              <div className="space-y-1">
-                <Label>Units</Label>
-                <Input
-                  type="number"
-                  min={item ? 1 : 0}
-                  max={item ? item.remaining : undefined}
-                  step={1}
-                  placeholder="Units"
-                  required={Boolean(item)}
-                  value={units}
-                  onChange={(e) => setUnits(e.target.value)}
-                />
-              </div>
-            </div>
-            {item && line ? (
-              <p className={overStock ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
-                {overStock
-                  ? `Only ${item.remaining} in stock`
-                  : `${formatInr(line.base)} + GST ${item.gstRate}% ${formatInr(line.gst)} = ${formatInr(line.total)}. Clear the price to use ${formatInr(item.basePrice)} again. ${item.remaining - qty} left after this sale.`}
-              </p>
-            ) : null}
+            ))}
+            <Button type="button" size="sm" variant="outline" onClick={() => setLines((rows) => [...rows, blank()])}>
+              Add more
+            </Button>
+            <p className="text-sm font-medium tabular-nums">Sale total {formatInr(overall)}</p>
             <Input name="notes" placeholder="Optional note" />
             <div className="space-y-1">
               <Label>Payment proof</Label>
               <Input name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" />
             </div>
-            <Button type="submit" size="sm" disabled={pending || overStock}>
+            <Button type="submit" size="sm" disabled={pending || blocked || overall <= 0}>
               {pending ? "Saving…" : "Log sale"}
             </Button>
           </form>

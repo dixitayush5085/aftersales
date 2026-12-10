@@ -127,7 +127,7 @@ export async function getInventoryOverview(filters: InventoryFilters) {
   const page = Math.max(1, filters.page ?? 1);
   const track = isTrack(filters.track) ? filters.track : null;
   const status = ["active", "archived", "out", "all"].includes(String(filters.status)) ? String(filters.status) : "active";
-  const agingDays = ["30", "60", "90"].includes(String(filters.aging)) ? Number(filters.aging) : null;
+  const agingDays = ["30", "60", "90", "180", "365"].includes(String(filters.aging)) ? Number(filters.aging) : null;
 
   const base: Record<string, unknown> = { pool: { $ne: "admin" } };
   if (track) base.track = track;
@@ -160,6 +160,8 @@ export async function getInventoryOverview(filters: InventoryFilters) {
       d30: { skus: idle(30).length, base: idleValue(30) },
       d60: { skus: idle(60).length, base: idleValue(60) },
       d90: { skus: idle(90).length, base: idleValue(90) },
+      d180: { skus: idle(180).length, base: idleValue(180) },
+      d365: { skus: idle(365).length, base: idleValue(365) },
     },
   };
 

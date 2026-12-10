@@ -77,7 +77,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
             <tr className="bg-neutral-100 text-[10px] uppercase">
               <th className={`${cell} w-6`}>#</th>
               <th className={`${cell} text-left`}>Service Description</th>
-              <th className={cell}>SAC</th>
+              <th className={cell}>HSN / SAC</th>
               <th className={cell}>Qty</th>
               <th className={cell}>Rate</th>
               <th className={cell}>Taxable Value</th>
@@ -100,7 +100,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
                   {item.description}
                   {item.discount > 0 ? <span className="block text-[10px] text-neutral-600">Discount: ₹{inr(item.discount)}</span> : null}
                 </td>
-                <td className={`${cell} text-center`}>{item.sacCode}</td>
+                <td className={`${cell} text-center`}>{item.hsn || item.sacCode}</td>
                 <td className={`${cell} text-center`}>{item.quantity}</td>
                 <td className={num}>{inr(item.rate)}</td>
                 <td className={num}>{inr(item.taxableValue)}</td>
@@ -149,6 +149,12 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
               <dt>Grand Total</dt>
               <dd>₹ {inr(invoice.grandTotal)}</dd>
             </div>
+            <Line label="Amount received" value={inr(invoice.amountReceived)} />
+            <div className="flex justify-between font-semibold">
+              <dt>Balance due</dt>
+              <dd>₹ {inr(invoice.balanceDue)}</dd>
+            </div>
+            <p className="mt-1 text-[10px] uppercase tracking-wide text-neutral-600">{invoice.paymentStatus}</p>
           </dl>
         </section>
 

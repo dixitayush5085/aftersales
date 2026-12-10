@@ -267,6 +267,8 @@ export async function createAdminStock(
     quantity: number;
     receivedOn?: string;
     lotNotes?: string;
+    /** Admin only. Ignored for managers. */
+    purchaseCost?: number;
   },
 ) {
   const user = await requireStockWriter();
@@ -296,6 +298,9 @@ export async function createAdminStock(
     track: isTrack(data.track) ? data.track : "all_platforms",
     quantity,
     remaining: quantity,
+    ...(user.role === "ADMIN" && data.purchaseCost != null && Number(data.purchaseCost) >= 0
+      ? { purchaseCostPaise: toPaise(Number(data.purchaseCost)) }
+      : {}),
     receivedAt,
     lastMovementAt: new Date(),
     isActive: true,

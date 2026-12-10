@@ -237,5 +237,7 @@ export const SKU_START = 1001;
 export const AGING_OPTIONS = [
   { value: "30", label: "30+ days idle" },
   { value: "60", label: "60+ days idle" },
-  { value: "90", label: "90+ days idle (dead stock)" },
+  { value: "90", label: "90+ days idle" },
+  { value: "180", label: "6+ months idle" },
+  { value: "365", label: "1+ year idle" },
 ] as const;

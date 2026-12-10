@@ -468,7 +468,7 @@ export async function listClientSales(
   const period = clampPeriodForRole(opts.period, opts.role);
   const page = Math.max(1, opts.page ?? 1);
   const clientObjectId = new Types.ObjectId(clientId);
-  const filter = { clientId: clientObjectId, ...periodFilter("soldAt", period) };
+  const filter = { clientId: clientObjectId, voidedAt: null, ...periodFilter("soldAt", period) };
   const [total, rows, sum] = await Promise.all([
     SaleLog.countDocuments(filter),
     SaleLog.find(filter)
