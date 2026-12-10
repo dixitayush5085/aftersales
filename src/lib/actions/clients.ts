@@ -7,8 +7,8 @@ import { logClientActivity } from "@/lib/activity";
 import { isTrack, normalizeTrack, platformsForTrack, trackOf } from "@/lib/tracks";
 import { istParts } from "@/lib/ist-date";
 import { clientProofUrl } from "@/lib/proof";
-import { round2, validGstRate } from "@/lib/payments-math";
-import { linePricing } from "@/lib/inventory-math";
+import { validGstRate } from "@/lib/payments-math";
+import { recordCompanyStockSale } from "@/lib/record-company-sale";
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/secret-box";
 import {
   assertCanAccessClient,
@@ -18,7 +18,7 @@ import {
   trackScopeFor,
 } from "@/lib/rbac";
 import { Client } from "@/models/client";
-import { Assignment, InventoryItem, SaleLog, StockMovement, Target } from "@/models/ops";
+import { Assignment, SaleLog, Target } from "@/models/ops";
 import { Milestone, PlatformAccount } from "@/models/platform";
 import { User } from "@/models/user";
 import {
@@ -299,13 +299,13 @@ export async function revealSellerPassword(accountId: string) {
 }
 
 /**
- * Log a sale. With `itemId` the sale is priced from, and deducted from, that SKU:
- *  - stock is taken with ONE conditional update (`remaining >= units`, item active, same
- *    client) so concurrent sales can never push it negative or oversell;
- *  - `amount` defaults to the SKU's GST-inclusive line total but may be overridden
- *    (discount / negotiated price);
+ * Log a sale. With `itemId` the sale is priced from, and deducted from, company stock:
+ *  - stock is taken with ONE conditional update (`pool: admin`, active, `remaining >= units`)
+ *    so concurrent sales can never push it negative or oversell;
+ *  - `amount` defaults to the SKU's GST-inclusive line total but may be overridden;
  *  - if saving the sale then fails, the units are put back.
- * Without `itemId` it behaves as before (free-text SKU, no stock effect).
+ *  The client's own inventory is not changed.
+ * Without `itemId` it is a manual log (free-text SKU, no stock effect).
  */
 export async function logClientSale(
   clientId: string,
@@ -326,67 +326,21 @@ export async function logClientSale(
   const now = new Date();
 
   if (data.itemId) {
-    if (!Types.ObjectId.isValid(data.itemId)) throw new Error("Choose a SKU");
-    const units = Number(data.units);
-    if (!Number.isInteger(units) || units < 1) throw new Error("Units must be a whole number, at least 1");
-
-    // Atomic claim of stock.
-    const item = await InventoryItem.findOneAndUpdate(
-      {
-        _id: data.itemId,
-        clientId: new Types.ObjectId(clientId),
-        isActive: true,
-        remaining: { $gte: units },
-      },
-      { $inc: { remaining: -units }, $set: { lastMovementAt: now } },
-      { returnDocument: "after" },
-    );
-    if (!item) {
-      const current = await InventoryItem.findOne({ _id: data.itemId, clientId }).select("remaining isActive sku").lean();
-      if (!current || !current.isActive) throw new Error("That SKU is not available");
-      if (current.remaining <= 0) throw new Error(`${current.sku ?? "SKU"} is out of stock`);
-      throw new Error(`Only ${current.remaining} in stock for ${current.sku ?? "this SKU"}`);
-    }
-
-    const pricing = linePricing(item.basePricePaise, item.gstRate, units);
-    const amount = data.amount && data.amount > 0 ? round2(data.amount) : pricing.total;
-    if (amount <= 0) throw new Error("Sale amount is required");
-
-    let sale;
-    try {
-      sale = await SaleLog.create({
-        clientId,
-        userId: user.id,
-        amount,
-        units,
-        itemId: item._id,
-        source: "client_stock",
-        sku: item.sku ?? "",
-        unitBasePricePaise: item.basePricePaise,
-        gstRate: item.gstRate,
-        notes,
-        proofUrl,
-        soldAt: now,
-      });
-    } catch (error) {
-      await InventoryItem.updateOne({ _id: item._id }, { $inc: { remaining: units } });
-      throw error;
-    }
-    await StockMovement.create({
-      itemId: item._id,
+    const recorded = await recordCompanyStockSale({
       clientId,
-      type: "sale",
-      delta: -units,
-      balanceAfter: item.remaining,
-      refId: sale._id,
       actorId: user.id,
-      at: now,
+      itemId: data.itemId,
+      units: Number(data.units),
+      amount: data.amount,
+      notes,
+      proofUrl,
+      now,
     });
     await logClientActivity({
       clientId,
       actorId: user.id,
       kind: "sale",
-      message: `Logged sale ${formatQuiet(amount)} · ${units} × ${item.sku ?? item.name}`,
+      message: `Logged sale ${formatQuiet(recorded.amount)} · ${recorded.units} × ${recorded.sku || recorded.name}`,
     });
     refreshClient(clientId);
     revalidatePath("/");

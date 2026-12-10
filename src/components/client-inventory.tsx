@@ -5,8 +5,7 @@ import { StockItemDialog } from "@/components/stock-item-dialog";
 import { TrackBadge } from "@/components/track-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate, formatInr } from "@/lib/format";
-import { AdminStockControls } from "@/components/admin-stock-controls";
-import type { InventoryItemView, listClientInventory } from "@/lib/queries/inventory";
+import type { listClientInventory } from "@/lib/queries/inventory";
 import type { Track } from "@/types";
 
 type Data = Awaited<ReturnType<typeof listClientInventory>>;
@@ -17,16 +16,12 @@ export function ClientInventory({
   isAdmin,
   defaultTrack,
   companySales,
-  canSellCompanyStock,
-  companyItems,
 }: {
   clientId: string;
   data: Data;
   isAdmin: boolean;
   defaultTrack: Track;
   companySales: { units: number; amount: number; count: number };
-  canSellCompanyStock: boolean;
-  companyItems: InventoryItemView[];
 }) {
   const { items, valuation } = data;
   const live = items.filter((item) => item.isActive);
@@ -44,16 +39,6 @@ export function ClientInventory({
           hint={`${companySales.count} sales · ${formatInr(companySales.amount)}. Not part of client stock.`}
         />
       </div>
-
-      {canSellCompanyStock ? (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3">
-          <div>
-            <p className="text-sm font-medium">Record a sale from company stock</p>
-            <p className="text-xs text-muted-foreground">Deducts company stock and logs the sale on this client.</p>
-          </div>
-          <AdminStockControls items={companyItems} clients={[]} presetClientId={clientId} hideAdd />
-        </div>
-      ) : null}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
@@ -119,7 +104,7 @@ export function ClientInventory({
         </CardContent>
       </Card>
       <p className="text-xs text-muted-foreground">
-        This table is the client&apos;s own stock. Sales from company stock appear on the Sales tab and in &quot;Sold from company stock&quot; above, and do not land here unless you choose to add them.
+        This is stock the client holds. A sale logged with an item on the Sales tab comes out of the stock on the Inventory page, not this list.
       </p>
     </div>
   );

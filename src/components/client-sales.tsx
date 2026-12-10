@@ -88,7 +88,7 @@ export function ClientSales({
           >
             {items.length > 0 ? (
               <div className="space-y-1">
-                <Label>SKU from stock</Label>
+                <Label>Item</Label>
                 <select
                   value={itemId}
                   onChange={(e) => {
@@ -97,7 +97,7 @@ export function ClientSales({
                   }}
                   className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
                 >
-                  <option value="">No SKU (manual entry)</option>
+                  <option value="">No item</option>
                   {items.map((entry) => (
                     <option key={entry.id} value={entry.id}>
                       {entry.sku} · {entry.name} · {entry.remaining} in stock
@@ -172,7 +172,6 @@ export function ClientSales({
                   {[
                     sale.units ? `${sale.units} units` : "",
                     sale.sku ? `SKU ${sale.sku}` : "",
-                    sale.source === "admin_stock" ? "Company stock" : "",
                     `${sale.actorName} · ${ROLE_LABELS[sale.actorRole]}`,
                   ]
                     .filter(Boolean)

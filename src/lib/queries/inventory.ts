@@ -82,12 +82,11 @@ export async function listClientInventory(clientId: string, opts: { includeArchi
   };
 }
 
-/** Active SKUs with stock, for the sale form. */
-export async function listSellableItems(clientId: string) {
+/** Active company-stock SKUs for the client sale form. `clientId` is unused; stock is shared. */
+export async function listSellableItems(_clientId?: string) {
   await dbConnect();
   const rows = await InventoryItem.find({
-    clientId: new Types.ObjectId(clientId),
-    pool: { $ne: "admin" },
+    pool: "admin",
     isActive: { $ne: false },
     remaining: { $gt: 0 },
   })

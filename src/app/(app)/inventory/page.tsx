@@ -70,11 +70,10 @@ export default async function InventoryPage({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Inventory</h1>
           <p className="text-sm text-muted-foreground">
-            Company stock is held by you. Client stock is what each client holds. Selling company stock records a sale
-            on the client and does not add to their stock unless you ask it to.
+            Company stock is what you hold. Client stock is what each client holds.
           </p>
         </div>
-        <AdminStockControls items={admin.items} clients={admin.clients} />
+        <AdminStockControls />
         <TrackFilter
           basePath="/inventory"
           active={filters.track}
