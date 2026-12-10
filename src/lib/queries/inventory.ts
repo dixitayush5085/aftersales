@@ -3,7 +3,8 @@ import { dbConnect } from "@/lib/db";
 import { istDaysAgo, istDaysBetween } from "@/lib/ist-date";
 import { fromPaise, linePricing, stockValuation, unitPricing } from "@/lib/inventory-math";
 import { Client } from "@/models/client";
-import { InventoryItem } from "@/models/ops";
+import { InventoryItem, SaleLog } from "@/models/ops";
+import { clientMatchFor, type SessionUser } from "@/lib/rbac";
 import { idString } from "@/lib/utils";
 import { isTrack } from "@/lib/tracks";
 import type { Track } from "@/types";
@@ -66,6 +67,7 @@ export async function listClientInventory(clientId: string, opts: { includeArchi
   await dbConnect();
   const rows = await InventoryItem.find({
     clientId: new Types.ObjectId(clientId),
+    pool: { $ne: "admin" },
     ...(opts.includeArchived ? {} : { isActive: { $ne: false } }),
   })
     .sort({ isActive: -1, skuNumber: -1, createdAt: -1 })
@@ -85,6 +87,7 @@ export async function listSellableItems(clientId: string) {
   await dbConnect();
   const rows = await InventoryItem.find({
     clientId: new Types.ObjectId(clientId),
+    pool: { $ne: "admin" },
     isActive: { $ne: false },
     remaining: { $gt: 0 },
   })
@@ -126,7 +129,7 @@ export async function getInventoryOverview(filters: InventoryFilters) {
   const status = ["active", "archived", "out", "all"].includes(String(filters.status)) ? String(filters.status) : "active";
   const agingDays = ["30", "60", "90"].includes(String(filters.aging)) ? Number(filters.aging) : null;
 
-  const base: Record<string, unknown> = {};
+  const base: Record<string, unknown> = { pool: { $ne: "admin" } };
   if (track) base.track = track;
 
   // Summary: live (active) stock only, within the track filter.
@@ -204,5 +207,81 @@ export async function getInventoryOverview(filters: InventoryFilters) {
     total,
     pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)),
     items: rows.map((row) => toView(row, names.get(String(row.clientId)) ?? "Client")),
+  };
+}
+
+export type AdminSaleRow = {
+  id: string;
+  clientId: string;
+  clientName: string;
+  sku: string;
+  units: number;
+  amount: number;
+  soldAt: string;
+  notes: string;
+};
+
+/** Company stock on hand, units sold out to clients, and recent sale rows. */
+export async function getAdminStock(user: SessionUser) {
+  await dbConnect();
+  const rows = await InventoryItem.find({ pool: "admin" })
+    .sort({ isActive: -1, skuNumber: -1 })
+    .lean<ItemRow[]>();
+  const items = rows.map((row) => toView(row, "Company"));
+  const live = items.filter((item) => item.isActive);
+  const valuation = stockValuation(
+    live.map((i) => ({ remaining: i.remaining, basePricePaise: Math.round(i.basePrice * 100), gstRate: i.gstRate })),
+  );
+
+  const [sold] = await SaleLog.aggregate<{ units: number; amount: number; count: number }>([
+    { $match: { source: "admin_stock" } },
+    { $group: { _id: null, units: { $sum: "$units" }, amount: { $sum: "$amount" }, count: { $sum: 1 } } },
+  ]);
+
+  const recent = await SaleLog.find({ source: "admin_stock" }).sort({ soldAt: -1 }).limit(12).lean();
+  const clientIds = recent.map((row) => row.clientId).filter(Boolean);
+  const clients = await Client.find({ _id: { $in: clientIds } }).select("name companyName").lean();
+  const names = new Map(clients.map((c) => [String(c._id), c.companyName || c.name || "Client"]));
+  const sales: AdminSaleRow[] = recent.map((row) => ({
+    id: idString(row._id),
+    clientId: idString(row.clientId),
+    clientName: names.get(String(row.clientId)) ?? "Client",
+    sku: row.sku || "",
+    units: Number(row.units ?? 0),
+    amount: Number(row.amount ?? 0),
+    soldAt: row.soldAt ? new Date(row.soldAt).toISOString() : "",
+    notes: row.notes || "",
+  }));
+
+  const match = await clientMatchFor(user);
+  const assignable = await Client.find(match).select("name companyName").sort({ companyName: 1, name: 1 }).limit(500).lean();
+
+  return {
+    items,
+    valuation,
+    sold: {
+      units: Number(sold?.units ?? 0),
+      amount: Number(sold?.amount ?? 0),
+      count: Number(sold?.count ?? 0),
+    },
+    sales,
+    clients: assignable.map((c) => ({
+      id: idString(c._id),
+      name: c.companyName || c.name || "Client",
+    })),
+  };
+}
+
+/** Units and value sold from company stock to one client. Does not touch their own stock. */
+export async function clientCompanySales(clientId: string) {
+  await dbConnect();
+  const [row] = await SaleLog.aggregate<{ units: number; amount: number; count: number }>([
+    { $match: { clientId: new Types.ObjectId(clientId), source: "admin_stock" } },
+    { $group: { _id: null, units: { $sum: "$units" }, amount: { $sum: "$amount" }, count: { $sum: 1 } } },
+  ]);
+  return {
+    units: Number(row?.units ?? 0),
+    amount: Number(row?.amount ?? 0),
+    count: Number(row?.count ?? 0),
   };
 }

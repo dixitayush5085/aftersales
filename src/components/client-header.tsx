@@ -1,6 +1,7 @@
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { Badge } from "@/components/ui/badge";
 import { TrackBadge } from "@/components/track-badge";
+import { PlanBadge, SoldPlatformBadges } from "@/components/plan-badges";
 import { PaymentStatusBadge } from "@/components/payment-status-badge";
 import type { getClientShell } from "@/lib/queries/clients";
 import type { PaymentSummary } from "@/lib/queries/payments";
@@ -27,6 +28,8 @@ export function ClientHeader({
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
           <TrackBadge track={shell.track} className="mr-2 align-middle" />
+          <PlanBadge plan={shell.productPlan} className="mr-2 align-middle" />
+          <SoldPlatformBadges platforms={shell.soldPlatforms} className="mr-2 align-middle" />
           {shell.progress.completed} of {shell.progress.total} steps
         </p>
       </div>

@@ -20,6 +20,9 @@ import {
   type PaymentMode,
 } from "@/types";
 import type { listClientPayments } from "@/lib/queries/payments";
+import type { InvoiceView } from "@/lib/queries/invoices";
+import { InvoiceDialog, type InvoiceContext } from "@/components/invoice-dialog";
+import Link from "next/link";
 
 type Data = Awaited<ReturnType<typeof listClientPayments>>;
 
@@ -29,10 +32,14 @@ export function ClientPayments({
   clientId,
   data,
   canVoid,
+  invoices,
+  invoiceCtx,
 }: {
   clientId: string;
   data: Data;
   canVoid: boolean;
+  invoices: InvoiceView[];
+  invoiceCtx: InvoiceContext;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -101,6 +108,38 @@ export function ClientPayments({
       {!data.restricted && summary.overpaid > 0 ? (
         <p className="text-sm text-warning">Payments exceed the contract by {formatInr(summary.overpaid)}.</p>
       ) : null}
+
+      <Card>
+        <CardHeader className="flex flex-row items-center justify-between space-y-0">
+          <CardTitle className="text-sm">GST invoices</CardTitle>
+          {invoiceCtx.canIssue ? (
+            <InvoiceDialog clientId={clientId} ctx={invoiceCtx} label="Generate GST invoice" variant="default" />
+          ) : null}
+        </CardHeader>
+        <CardContent className="space-y-2">
+          {invoices.length === 0 ? (
+            <p className="text-sm text-muted-foreground">
+              No invoices{data.restricted ? " this month" : " yet"}. {invoiceCtx.canIssue ? "Generate one for the whole contract here, or for a single payment below." : ""}
+            </p>
+          ) : (
+            invoices.map((inv) => (
+              <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-background/70 px-3 py-2 text-sm">
+                <Link href={`/invoices/${inv.id}`} className={`font-medium text-primary ${inv.status === "VOID" ? "line-through opacity-60" : ""}`}>
+                  {inv.number}
+                </Link>
+                <span className="text-xs text-muted-foreground">
+                  {formatDate(inv.invoiceDate)} · {inv.supplyType}
+                  {inv.paymentId ? " · against payment" : ""}
+                </span>
+                <span className="flex items-center gap-2 tabular-nums">
+                  {formatInr(inv.grandTotal)}
+                  <Badge variant={inv.status === "ISSUED" ? "success" : "destructive"}>{inv.status === "ISSUED" ? "Issued" : "Void"}</Badge>
+                </span>
+              </div>
+            ))
+          )}
+        </CardContent>
+      </Card>
 
       <div className="grid gap-4 lg:grid-cols-[minmax(0,380px)_1fr]">
         <Card>
@@ -288,6 +327,33 @@ export function ClientPayments({
                         View proof
                       </a>
                     ) : null}
+                    {(() => {
+                      const active = invoices.find((i) => i.paymentId === entry.id && i.status === "ISSUED");
+                      if (active) {
+                        return (
+                          <Link href={`/invoices/${active.id}`} className="text-xs font-medium text-primary">
+                            Invoice {active.number}
+                          </Link>
+                        );
+                      }
+                      if (!invoiceCtx.canIssue || entry.voided) return null;
+                      return (
+                        <InvoiceDialog
+                          clientId={clientId}
+                          ctx={invoiceCtx}
+                          label="Generate GST invoice"
+                          variant="ghost"
+                          payment={{
+                            id: entry.id,
+                            amount: entry.amount,
+                            taxableAmount: entry.taxableAmount,
+                            gstRate: entry.gstRate,
+                            gstTreatment: entry.gstTreatment,
+                            paidAt: entry.paidAt,
+                          }}
+                        />
+                      );
+                    })()}
                     {canVoid && !entry.voided ? (
                       <button
                         type="button"

@@ -8,16 +8,19 @@ export function PeriodFilter({
   basePath,
   period,
   locked = false,
+  query = "",
 }: {
   basePath: string;
   period: Period;
   /** Account Specialists: current IST month only, no stepping and no "All time". */
   locked?: boolean;
+  /** Extra query string kept on every link, e.g. "&status=VOID". */
+  query?: string;
 }) {
   if (locked) return <CurrentMonthNotice label={period.kind === "month" ? period.range.label : ""} />;
 
   const current = currentIstMonthKey();
-  const link = (value: string) => `${basePath}?period=${value}`;
+  const link = (value: string) => `${basePath}?period=${value}${query}`;
 
   if (period.kind === "all") {
     return (

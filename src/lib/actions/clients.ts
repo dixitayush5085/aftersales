@@ -360,6 +360,7 @@ export async function logClientSale(
         amount,
         units,
         itemId: item._id,
+        source: "client_stock",
         sku: item.sku ?? "",
         unitBasePricePaise: item.basePricePaise,
         gstRate: item.gstRate,

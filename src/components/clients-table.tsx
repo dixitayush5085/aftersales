@@ -12,6 +12,7 @@ import { RelativeTime } from "@/components/relative-time";
 import { formatDate, formatInr, gstLabel } from "@/lib/format";
 import type { ClientColumn, Track } from "@/types";
 import { TrackBadge } from "@/components/track-badge";
+import { PlanBadge, SoldPlatformBadges } from "@/components/plan-badges";
 
 type AmOption = { id: string; name: string; email: string; track?: Track | null };
 
@@ -129,6 +130,8 @@ function cellValue(col: ClientColumn, row: ClientListItem): ReactNode {
               {row.companyName || row.name}
             </Link>
             <TrackBadge track={row.track} className="px-2 py-0 text-[10px]" />
+            <PlanBadge plan={row.productPlan} className="px-2 py-0 text-[10px]" />
+            <SoldPlatformBadges platforms={row.soldPlatforms} />
           </div>
           {row.companyName && row.name ? (
             <p className="text-xs text-muted-foreground">{row.name}</p>

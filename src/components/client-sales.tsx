@@ -172,6 +172,7 @@ export function ClientSales({
                   {[
                     sale.units ? `${sale.units} units` : "",
                     sale.sku ? `SKU ${sale.sku}` : "",
+                    sale.source === "admin_stock" ? "Company stock" : "",
                     `${sale.actorName} · ${ROLE_LABELS[sale.actorRole]}`,
                   ]
                     .filter(Boolean)

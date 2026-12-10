@@ -50,6 +50,9 @@ export type ClientListItem = {
   companyName: string;
   lifecycleStatus: string;
   track: Track;
+  /** LMS plan and marketplaces sold; empty on legacy clients. */
+  productPlan: string;
+  soldPlatforms: string[];
   primaryAmId: string;
   primaryAmName: string;
   createdAt: string;
@@ -150,6 +153,8 @@ export async function listClients(opts: {
     companyName: r.companyName || "",
     lifecycleStatus: r.lifecycleStatus,
     track: trackOf(r),
+    productPlan: r.productPlan || "",
+    soldPlatforms: Array.isArray(r.platforms) ? [...r.platforms] : [],
     primaryAmId: r.primaryAmId ? String(r.primaryAmId) : "",
     primaryAmName: show.has("owner") && r.primaryAmId ? amMap.get(String(r.primaryAmId)) || "" : "",
     createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "",
@@ -336,7 +341,7 @@ export async function getDashboard(user: SessionUser, opts: { track?: string | n
 export async function getClientShell(clientId: string) {
   await dbConnect();
   const client = await Client.findById(clientId)
-    .select("name companyName planType track lifecycleStatus trackingToken")
+    .select("name companyName planType track productPlan platforms lifecycleStatus trackingToken")
     .lean();
   if (!client) return null;
   const platforms = await PlatformAccount.find({ clientId: client._id }).select("status").lean();
@@ -358,6 +363,8 @@ export async function getClientShell(clientId: string) {
     companyName: client.companyName || "",
     planType: client.planType || "",
     track: trackOf(client),
+    productPlan: client.productPlan || "",
+    soldPlatforms: Array.isArray(client.platforms) ? [...client.platforms] : [],
     lifecycleStatus: client.lifecycleStatus,
     trackingToken: client.trackingToken,
     progress: milestoneProgress(
@@ -497,6 +504,7 @@ export async function listClientSales(
         amount: Number(row.amount ?? 0),
         units: Number(row.units ?? 0),
         sku: row.sku || "",
+        source: row.source === "admin_stock" ? "admin_stock" : "client_stock",
         notes: row.notes || "",
         proofUrl: row.proofUrl || "",
         actorName: actor?.name || "Someone",

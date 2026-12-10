@@ -3,7 +3,8 @@ import { redirect } from "next/navigation";
 import { Boxes } from "lucide-react";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
-import { getInventoryOverview } from "@/lib/queries/inventory";
+import { getAdminStock, getInventoryOverview } from "@/lib/queries/inventory";
+import { AdminStockControls } from "@/components/admin-stock-controls";
 import { EmptyState } from "@/components/empty-state";
 import { Pagination } from "@/components/pagination";
 import { StockItemActions } from "@/components/stock-item-actions";
@@ -33,17 +34,21 @@ export default async function InventoryPage({
   await connection();
   const session = await auth();
   if (!session?.user) return null;
-  if (session.user.role !== "ADMIN") redirect("/");
+  if (session.user.role !== "ADMIN" && session.user.role !== "MANAGER") redirect("/");
 
   const params = await searchParams;
-  const data = await getInventoryOverview({
-    track: params.track,
-    aging: params.aging,
-    status: params.status,
-    q: params.q,
-    page: Number(params.page || 1),
-  });
+  const [data, admin] = await Promise.all([
+    getInventoryOverview({
+      track: params.track,
+      aging: params.aging,
+      status: params.status,
+      q: params.q,
+      page: Number(params.page || 1),
+    }),
+    getAdminStock(session.user),
+  ]);
   const { summary, filters } = data;
+  const isAdmin = session.user.role === "ADMIN";
 
   const href = (next: Partial<Record<"track" | "aging" | "status" | "q" | "page", string | null>>) => {
     const merged: Record<string, string | null | undefined> = {
@@ -65,9 +70,11 @@ export default async function InventoryPage({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Inventory</h1>
           <p className="text-sm text-muted-foreground">
-            Stock across all clients. Add or edit stock from a client&apos;s Inventory tab.
+            Company stock is held by you. Client stock is what each client holds. Selling company stock records a sale
+            on the client and does not add to their stock unless you ask it to.
           </p>
         </div>
+        <AdminStockControls items={admin.items} clients={admin.clients} />
         <TrackFilter
           basePath="/inventory"
           active={filters.track}
@@ -81,12 +88,25 @@ export default async function InventoryPage({
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
-        <Stat label="Units in stock" value={String(summary.units)} hint={`${summary.skus} active SKUs · ${summary.outOfStock} out of stock`} />
-        <Stat label="Stock value (excl. GST)" value={formatInr(summary.base)} hint="Base price x units on hand" />
-        <Stat label="Stock value (incl. GST)" value={formatInr(summary.total)} hint={`GST ${formatInr(summary.gst)}`} />
+        <Stat
+          label="Admin stock on hand"
+          value={String(admin.valuation.units)}
+          hint={`${admin.items.filter((item) => item.isActive).length} company SKUs · ${formatInr(admin.valuation.base)} excl. GST`}
+        />
+        <Stat
+          label="Units sold to clients"
+          value={String(admin.sold.units)}
+          hint={`${admin.sold.count} company-stock sales · ${formatInr(admin.sold.amount)}`}
+        />
+        <Stat
+          label="Client stock (all clients)"
+          value={String(summary.units)}
+          hint={`${summary.skus} client SKUs · ${summary.outOfStock} out of stock`}
+        />
+        <Stat label="Client stock value (excl. GST)" value={formatInr(summary.base)} hint={`Incl. GST ${formatInr(summary.total)}`} />
         <Card>
           <CardContent className="space-y-1 p-4">
-            <p className="text-xs text-muted-foreground">Idle stock (excl. GST)</p>
+            <p className="text-xs text-muted-foreground">Idle client stock (excl. GST)</p>
             {(
               [
                 ["30", summary.aging.d30],
@@ -107,6 +127,100 @@ export default async function InventoryPage({
             ))}
           </CardContent>
         </Card>
+      </div>
+
+      <section className="space-y-3">
+        <div>
+          <h2 className="text-lg font-semibold">Company stock</h2>
+          <p className="text-sm text-muted-foreground">On hand for Admin / Manager. Sales below deduct from this pool.</p>
+        </div>
+        {admin.items.length === 0 ? (
+          <EmptyState icon={Boxes} title="No company stock yet" description="Use Add stock to put the first SKU in the company pool." />
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>HSN</TableHead>
+                  <TableHead className="text-right">Base / GST</TableHead>
+                  <TableHead className="text-right">On hand</TableHead>
+                  <TableHead className="text-right">Value (excl. GST)</TableHead>
+                  {isAdmin ? <TableHead /> : null}
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {admin.items.map((item) => (
+                  <TableRow key={item.id} className={item.isActive ? "" : "opacity-60"}>
+                    <TableCell>
+                      <p className="font-medium">{item.name}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {item.sku || "No SKU"}
+                        {!item.isActive ? " · Archived" : ""}
+                      </p>
+                    </TableCell>
+                    <TableCell>{item.hsn || "—"}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatInr(item.basePrice)}
+                      <p className="text-xs text-muted-foreground">{item.gstRate}% GST</p>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {item.remaining <= 0 ? <Badge variant="destructive">Out</Badge> : item.remaining}
+                      <p className="text-xs text-muted-foreground">of {item.quantity}</p>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">{formatInr(item.valueBase)}</TableCell>
+                    {isAdmin ? (
+                      <TableCell>
+                        <StockItemActions item={item} />
+                      </TableCell>
+                    ) : null}
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+        <div>
+          <h3 className="text-sm font-medium">Sales to clients</h3>
+          <p className="text-xs text-muted-foreground">Outflow from company stock. These rows do not add client inventory.</p>
+        </div>
+        {admin.sales.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No company-stock sales yet.</p>
+        ) : (
+          <div className="overflow-x-auto rounded-2xl border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Client</TableHead>
+                  <TableHead>SKU</TableHead>
+                  <TableHead className="text-right">Units</TableHead>
+                  <TableHead className="text-right">Amount</TableHead>
+                  <TableHead>When</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {admin.sales.map((sale) => (
+                  <TableRow key={sale.id}>
+                    <TableCell>
+                      <Link href={`/clients/${sale.clientId}/sales`} className="hover:text-primary">
+                        {sale.clientName}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{sale.sku || "—"}</TableCell>
+                    <TableCell className="text-right tabular-nums">{sale.units}</TableCell>
+                    <TableCell className="text-right tabular-nums">{formatInr(sale.amount)}</TableCell>
+                    <TableCell className="text-xs text-muted-foreground">{formatDate(sale.soldAt)}</TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+        )}
+      </section>
+
+      <div>
+        <h2 className="text-lg font-semibold">Client stock across all clients</h2>
+        <p className="text-sm text-muted-foreground">Each client&apos;s own inventory. Add or edit it from that client&apos;s Inventory tab.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">

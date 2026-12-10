@@ -5,7 +5,8 @@ import { StockItemDialog } from "@/components/stock-item-dialog";
 import { TrackBadge } from "@/components/track-badge";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate, formatInr } from "@/lib/format";
-import type { listClientInventory } from "@/lib/queries/inventory";
+import { AdminStockControls } from "@/components/admin-stock-controls";
+import type { InventoryItemView, listClientInventory } from "@/lib/queries/inventory";
 import type { Track } from "@/types";
 
 type Data = Awaited<ReturnType<typeof listClientInventory>>;
@@ -15,27 +16,48 @@ export function ClientInventory({
   data,
   isAdmin,
   defaultTrack,
+  companySales,
+  canSellCompanyStock,
+  companyItems,
 }: {
   clientId: string;
   data: Data;
   isAdmin: boolean;
   defaultTrack: Track;
+  companySales: { units: number; amount: number; count: number };
+  canSellCompanyStock: boolean;
+  companyItems: InventoryItemView[];
 }) {
   const { items, valuation } = data;
   const live = items.filter((item) => item.isActive);
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-4">
-        <Stat label="SKUs" value={String(live.length)} />
-        <Stat label="Units in stock" value={String(valuation.units)} />
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
+        <Stat label="Client stock SKUs" value={String(live.length)} hint="This client's own inventory" />
+        <Stat label="Client stock on hand" value={String(valuation.units)} hint="Units the client holds" />
         <Stat label="Stock value (excl. GST)" value={formatInr(valuation.base)} />
         <Stat label="Stock value (incl. GST)" value={formatInr(valuation.total)} hint={`GST ${formatInr(valuation.gst)}`} />
+        <Stat
+          label="Sold from company stock"
+          value={String(companySales.units)}
+          hint={`${companySales.count} sales · ${formatInr(companySales.amount)}. Not part of client stock.`}
+        />
       </div>
+
+      {canSellCompanyStock ? (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border bg-card px-4 py-3">
+          <div>
+            <p className="text-sm font-medium">Record a sale from company stock</p>
+            <p className="text-xs text-muted-foreground">Deducts company stock and logs the sale on this client.</p>
+          </div>
+          <AdminStockControls items={companyItems} clients={[]} presetClientId={clientId} hideAdd />
+        </div>
+      ) : null}
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-sm">Stock</CardTitle>
+          <CardTitle className="text-sm">Client stock</CardTitle>
           {isAdmin ? <StockItemDialog clientId={clientId} defaultTrack={defaultTrack} /> : null}
         </CardHeader>
         <CardContent>
@@ -97,7 +119,7 @@ export function ClientInventory({
         </CardContent>
       </Card>
       <p className="text-xs text-muted-foreground">
-        Sales logged against a SKU on the Sales tab deduct from this stock automatically.
+        This table is the client&apos;s own stock. Sales from company stock appear on the Sales tab and in &quot;Sold from company stock&quot; above, and do not land here unless you choose to add them.
       </p>
     </div>
   );

@@ -150,6 +150,7 @@ export const ACTIVITY_KINDS = [
   "ads",
   "profile",
   "payment",
+  "invoice",
 ] as const;
 export type ActivityKind = (typeof ACTIVITY_KINDS)[number];
 

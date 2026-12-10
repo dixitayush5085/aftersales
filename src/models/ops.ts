@@ -14,7 +14,8 @@ const AssignmentSchema = new Schema(
 /** One stock-in event (a delivery). Holds the shared date, notes and proof for its items. */
 const InventoryLotSchema = new Schema(
   {
-    clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
+    /** Null for stock held by the company (admin pool), not a client. */
+    clientId: { type: Schema.Types.ObjectId, ref: "Client", default: null, index: true },
     purchasedAt: { type: Date, required: true, default: Date.now },
     notes: { type: String, default: "" },
     proofUrl: { type: String, default: "" },
@@ -32,7 +33,10 @@ const InventoryLotSchema = new Schema(
 const InventoryItemSchema = new Schema(
   {
     lotId: { type: Schema.Types.ObjectId, ref: "InventoryLot", required: true, index: true },
-    clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
+    /** "admin" is company stock. "client" is stock the client holds. */
+    pool: { type: String, enum: ["admin", "client"], default: "client", index: true },
+    /** Null when `pool` is "admin". */
+    clientId: { type: Schema.Types.ObjectId, ref: "Client", default: null, index: true },
     /** e.g. "SKU-1001". Unique when present (older rows have none). */
     sku: { type: String, default: undefined },
     skuNumber: { type: Number, default: undefined },
@@ -63,7 +67,10 @@ InventoryItemSchema.index({ isActive: 1, lastMovementAt: 1 });
 const StockMovementSchema = new Schema(
   {
     itemId: { type: Schema.Types.ObjectId, ref: "InventoryItem", required: true, index: true },
-    clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
+    /** Owner of the stock that moved. Null for the company pool. */
+    clientId: { type: Schema.Types.ObjectId, ref: "Client", default: null, index: true },
+    /** Client the units were sold to, when the movement is a company-stock sale. */
+    buyerClientId: { type: Schema.Types.ObjectId, ref: "Client", default: null, index: true },
     type: { type: String, enum: ["stock_in", "sale", "adjust", "zero_out", "archive", "restore"], required: true },
     /** Change in `remaining` (negative for sales). */
     delta: { type: Number, default: 0 },
@@ -86,7 +93,12 @@ const SaleLogSchema = new Schema(
     amount: { type: Number, required: true, min: 0 },
     units: { type: Number, default: 0, min: 0 },
     itemId: { type: Schema.Types.ObjectId, ref: "InventoryItem", default: null },
-    /** Optional SKU or lot reference. Recorded only; stock is not deducted. */
+    /**
+     * "admin_stock": sold from company inventory (does not create client stock).
+     * "client_stock": deducted from that client's own SKU, or a manual log.
+     */
+    source: { type: String, enum: ["admin_stock", "client_stock"], default: "client_stock" },
+    /** Optional SKU or lot reference. */
     sku: { type: String, default: "" },
     /** Price snapshot when sold from stock, so later price edits never rewrite history. */
     unitBasePricePaise: { type: Number, default: null },

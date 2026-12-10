@@ -179,3 +179,41 @@ a,
   background-color: hsl(var(--muted));
   animation: pulse-soft 1.4s ease-in-out infinite;
 }
+
+/* ---- GST invoice: A4 print ---- */
+@page {
+  size: A4;
+  margin: 0;
+}
+
+.invoice-sheet {
+  width: 210mm;
+  min-height: 297mm;
+  box-sizing: border-box;
+}
+
+@media print {
+  html,
+  body {
+    background: #fff !important;
+    height: auto !important;
+  }
+  .no-print {
+    display: none !important;
+  }
+  .print-shell {
+    padding: 0 !important;
+    background: #fff !important;
+  }
+  .invoice-sheet {
+    margin: 0 !important;
+    box-shadow: none !important;
+    border: none !important;
+    page-break-inside: avoid;
+    break-inside: avoid;
+  }
+  * {
+    -webkit-print-color-adjust: exact;
+    print-color-adjust: exact;
+  }
+}
