@@ -4,6 +4,8 @@ import { assertCanAccessClient } from "@/lib/rbac";
 import { getClientShell } from "@/lib/queries/clients";
 import { ClientHeader } from "@/components/client-header";
 import { ClientTabs } from "@/components/client-tabs";
+import { canSeeColumn } from "@/lib/columns";
+import { getPaymentSummary } from "@/lib/queries/payments";
 
 export default async function ClientLayout({
   children,
@@ -20,7 +22,11 @@ export default async function ClientLayout({
   } catch {
     notFound();
   }
-  const shell = await getClientShell(id);
+  const showPayments = await canSeeColumn(session.user.role, "planAmount");
+  const [shell, payment] = await Promise.all([
+    getClientShell(id),
+    showPayments ? getPaymentSummary(id) : Promise.resolve(null),
+  ]);
   if (!shell) notFound();
 
   const origin = process.env.APP_URL || process.env.AUTH_URL || "";
@@ -28,8 +34,8 @@ export default async function ClientLayout({
 
   return (
     <div className="space-y-6">
-      <ClientHeader shell={shell} trackingUrl={trackingUrl} />
-      <ClientTabs clientId={id} />
+      <ClientHeader shell={shell} trackingUrl={trackingUrl} payment={payment} />
+      <ClientTabs clientId={id} showPayments={showPayments} />
       {children}
     </div>
   );

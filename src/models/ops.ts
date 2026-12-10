@@ -1,5 +1,5 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
-import { PLATFORMS } from "@/types";
+import { PLATFORMS, TRACKS } from "@/types";
 
 const AssignmentSchema = new Schema(
   {
@@ -11,6 +11,7 @@ const AssignmentSchema = new Schema(
   { timestamps: true },
 );
 
+/** One stock-in event (a delivery). Holds the shared date, notes and proof for its items. */
 const InventoryLotSchema = new Schema(
   {
     clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
@@ -23,16 +24,60 @@ const InventoryLotSchema = new Schema(
   { timestamps: true },
 );
 
+/**
+ * A SKU. Money is stored as integer paise (`basePricePaise`, excluding GST) so tax and
+ * totals are computed exactly. Items are archived, never deleted, so past sales keep
+ * pointing at a real record.
+ */
 const InventoryItemSchema = new Schema(
   {
     lotId: { type: Schema.Types.ObjectId, ref: "InventoryLot", required: true, index: true },
     clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
+    /** e.g. "SKU-1001". Unique when present (older rows have none). */
+    sku: { type: String, default: undefined },
+    skuNumber: { type: Number, default: undefined },
     name: { type: String, required: true },
+    hsn: { type: String, default: "" },
+    gstRate: { type: Number, default: 0, min: 0, max: 100 },
+    basePricePaise: { type: Number, default: 0, min: 0 },
+    /** Total ever received (stock-in plus positive adjustments). */
     quantity: { type: Number, required: true, min: 0 },
+    /** Units available to sell right now. Never negative. */
     remaining: { type: Number, required: true, min: 0 },
+    track: { type: String, enum: TRACKS, default: "all_platforms", index: true },
+    notes: { type: String, default: "" },
+    receivedAt: { type: Date, default: Date.now },
+    /** Last stock-in, sale or adjustment. Drives the aging filters. */
+    lastMovementAt: { type: Date, default: Date.now },
+    isActive: { type: Boolean, default: true, index: true },
+    archivedAt: { type: Date, default: null },
+    archivedById: { type: Schema.Types.ObjectId, ref: "User", default: null },
   },
   { timestamps: true },
 );
+
+InventoryItemSchema.index({ sku: 1 }, { unique: true, partialFilterExpression: { sku: { $type: "string" } } });
+InventoryItemSchema.index({ isActive: 1, lastMovementAt: 1 });
+
+/** Append-only stock ledger, for audit and "last movement". */
+const StockMovementSchema = new Schema(
+  {
+    itemId: { type: Schema.Types.ObjectId, ref: "InventoryItem", required: true, index: true },
+    clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
+    type: { type: String, enum: ["stock_in", "sale", "adjust", "zero_out", "archive", "restore"], required: true },
+    /** Change in `remaining` (negative for sales). */
+    delta: { type: Number, default: 0 },
+    balanceAfter: { type: Number, default: 0 },
+    refId: { type: Schema.Types.ObjectId, default: null },
+    note: { type: String, default: "" },
+    actorId: { type: Schema.Types.ObjectId, ref: "User", default: null },
+    at: { type: Date, default: Date.now },
+  },
+  { timestamps: false },
+);
+
+/** Named atomic counters (SKU serials). */
+const CounterSchema = new Schema({ _id: { type: String, required: true }, seq: { type: Number, required: true } });
 
 const SaleLogSchema = new Schema(
   {
@@ -43,6 +88,9 @@ const SaleLogSchema = new Schema(
     itemId: { type: Schema.Types.ObjectId, ref: "InventoryItem", default: null },
     /** Optional SKU or lot reference. Recorded only; stock is not deducted. */
     sku: { type: String, default: "" },
+    /** Price snapshot when sold from stock, so later price edits never rewrite history. */
+    unitBasePricePaise: { type: Number, default: null },
+    gstRate: { type: Number, default: null },
     proofUrl: { type: String, default: "" },
     soldAt: { type: Date, required: true, default: Date.now },
     notes: { type: String, default: "" },
@@ -107,6 +155,13 @@ export const InventoryLot =
 export const InventoryItem =
   mongoose.models.InventoryItem ||
   mongoose.model("InventoryItem", InventoryItemSchema);
+
+export const StockMovement =
+  mongoose.models.StockMovement ||
+  mongoose.model("StockMovement", StockMovementSchema);
+
+export const Counter =
+  mongoose.models.Counter || mongoose.model("Counter", CounterSchema);
 
 export const SaleLog =
   mongoose.models.SaleLog || mongoose.model("SaleLog", SaleLogSchema);

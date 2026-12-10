@@ -14,7 +14,8 @@ import {
 } from "@/lib/rbac";
 import { Group } from "@/models/group";
 import { User } from "@/models/user";
-import { canGrantRole, nextRole, normalizeRole, ROLES, type Role } from "@/types";
+import { canGrantRole, nextRole, normalizeRole, ROLES, type Role, type Track } from "@/types";
+import { isTrack } from "@/lib/tracks";
 
 export async function inviteUser(input: {
   name: string;
@@ -35,26 +36,14 @@ export async function inviteUser(input: {
 
   let managerId: string | null = null;
 
-  if (role === "TEAM_MEMBER") {
-    let leadId = input.reportsTo || null;
-    if (!leadId && actor.role === "TEAM_LEAD") leadId = actor.id;
-    if (leadId) {
-      const lead = await User.findOne({ _id: leadId, role: "TEAM_LEAD" });
-      if (!lead) throw new Error("Select a Team Lead for this Team Member");
-      if (actor.role === "TEAM_LEAD" && String(lead._id) !== actor.id) throw new Error("Forbidden");
-      if (actor.role === "MANAGER" && String(lead.managerId || "") !== actor.id) {
-        throw new Error("Forbidden");
-      }
-      managerId = String(lead._id);
-    }
-  }
-
-  if (role === "TEAM_LEAD") {
+  // Account Specialists report directly to a Manager. A Manager inviting one
+  // always becomes that person's manager; Admin may pick one (or leave unlinked).
+  if (role === "ACCOUNT_SPECIALIST") {
     if (actor.role === "MANAGER") {
       managerId = actor.id;
     } else if (input.reportsTo) {
       const manager = await User.findOne({ _id: input.reportsTo, role: "MANAGER" });
-      if (!manager) throw new Error("Select a Manager for this Team Lead");
+      if (!manager) throw new Error("Select a Manager for this Account Specialist");
       managerId = String(manager._id);
     }
   }
@@ -111,16 +100,7 @@ export async function setReportsTo(userId: string, reportsToId: string) {
     if (ids !== "all" && !ids.includes(String(user._id))) throw new Error("Forbidden");
   }
 
-  if (role === "TEAM_MEMBER") {
-    const lead = await User.findOne({ _id: reportsToId, role: "TEAM_LEAD" });
-    if (!lead) throw new Error("Select a Team Lead");
-    if (actor.role === "TEAM_LEAD" && String(lead._id) !== actor.id) throw new Error("Forbidden");
-    if (actor.role === "MANAGER" && String(lead.managerId || "") !== actor.id) {
-      throw new Error("Forbidden");
-    }
-    user.managerId = lead._id;
-    user.groupId = null;
-  } else if (role === "TEAM_LEAD") {
+  if (role === "ACCOUNT_SPECIALIST") {
     const manager = await User.findOne({ _id: reportsToId, role: "MANAGER" });
     if (!manager) throw new Error("Select a Manager");
     if (actor.role !== "ADMIN" && String(manager._id) !== actor.id) throw new Error("Forbidden");
@@ -155,21 +135,11 @@ export async function promoteUser(userId: string) {
   if (!target) throw new Error("This person cannot be promoted further");
   if (!canGrantRole(actor.role, target)) throw new Error("Forbidden");
 
-  if (target === "TEAM_LEAD") {
-    const previousLead = user.managerId ? await User.findById(user.managerId) : null;
-    user.role = "TEAM_LEAD";
-    user.groupId = null;
-    if (previousLead?.role === "TEAM_LEAD" && previousLead.managerId) {
-      user.managerId = previousLead.managerId;
-    } else if (actor.role === "MANAGER") {
-      user.managerId = new Types.ObjectId(actor.id);
-    } else {
-      user.managerId = null;
-    }
-  } else if (target === "MANAGER") {
+  if (target === "MANAGER") {
     user.role = "MANAGER";
     user.managerId = null;
     user.groupId = null;
+    // Anyone reporting to this person (nobody should, as a specialist) is unlinked.
     await User.updateMany({ managerId: user._id }, { $set: { managerId: null } });
   }
 
@@ -192,7 +162,7 @@ export async function listStaff() {
   }
 
   const users = await User.find(filter)
-    .select("name email role isActive managerId groupId inviteToken")
+    .select("name email role isActive track managerId groupId inviteToken")
     .sort({ createdAt: -1 })
     .lean();
 
@@ -209,7 +179,7 @@ export async function listStaff() {
     missing.length === 0
       ? users
       : await User.find(filter)
-          .select("name email role isActive managerId groupId inviteToken")
+          .select("name email role isActive track managerId groupId inviteToken")
           .sort({ createdAt: -1 })
           .lean();
 
@@ -219,6 +189,7 @@ export async function listStaff() {
     email: u.email,
     role: normalizeRole(String(u.role)),
     isActive: Boolean(u.isActive),
+    track: isTrack(u.track) ? u.track : ("" as const),
     managerId: u.managerId ? String(u.managerId) : "",
     groupId: u.groupId ? String(u.groupId) : "",
     inviteToken: String(u.inviteToken || ""),
@@ -235,4 +206,18 @@ export async function listGroups() {
     name: g.name,
     smUserId: String(g.smUserId),
   }));
+}
+
+/** Admin only. Limit a Manager or Account Specialist to one track, or pass "" for all tracks. */
+export async function setUserTrack(userId: string, track: Track | "") {
+  const actor = await requireUser();
+  if (actor.role !== "ADMIN") throw new Error("Forbidden");
+  if (track !== "" && !isTrack(track)) throw new Error("Invalid track");
+  await dbConnect();
+  const user = await User.findById(userId);
+  if (!user) throw new Error("User not found");
+  if (normalizeRole(user.role) === "ADMIN") throw new Error("Admin can already see every track");
+  user.track = track === "" ? null : track;
+  await user.save();
+  revalidateTeam();
 }

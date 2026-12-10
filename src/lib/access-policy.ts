@@ -5,7 +5,7 @@ import {
   type Role,
 } from "@/types";
 
-export const CONFIGURABLE_ROLES: Role[] = ["MANAGER", "TEAM_LEAD", "TEAM_MEMBER"];
+export const CONFIGURABLE_ROLES: Role[] = ["MANAGER", "ACCOUNT_SPECIALIST"];
 
 const empty = (): PermissionSet =>
   Object.fromEntries(PERMISSIONS.map((key) => [key, false])) as PermissionSet;
@@ -29,16 +29,7 @@ export const DEFAULT_ACCESS: Record<Role, PermissionSet> = {
     viewRolledBack: false,
     manageAccess: false,
   },
-  TEAM_LEAD: {
-    assignClients: false,
-    accessTeam: true,
-    inviteUsers: false,
-    promoteUsers: false,
-    setReportsTo: false,
-    viewRolledBack: false,
-    manageAccess: false,
-  },
-  TEAM_MEMBER: {
+  ACCOUNT_SPECIALIST: {
     assignClients: false,
     accessTeam: false,
     inviteUsers: false,
@@ -61,8 +52,7 @@ export const ACCESS_LOCKS: Record<Role, Partial<PermissionSet>> = {
     manageAccess: true,
   },
   MANAGER: { manageAccess: false },
-  TEAM_LEAD: { manageAccess: false },
-  TEAM_MEMBER: { manageAccess: false },
+  ACCOUNT_SPECIALIST: { manageAccess: false },
 };
 
 export function isLocked(role: Role, permission: Permission) {

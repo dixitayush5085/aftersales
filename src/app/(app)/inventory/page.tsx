@@ -1,0 +1,235 @@
+import Link from "next/link";
+import { redirect } from "next/navigation";
+import { Boxes } from "lucide-react";
+import { connection } from "next/server";
+import { auth } from "@/lib/auth";
+import { getInventoryOverview } from "@/lib/queries/inventory";
+import { EmptyState } from "@/components/empty-state";
+import { Pagination } from "@/components/pagination";
+import { StockItemActions } from "@/components/stock-item-actions";
+import { TrackBadge } from "@/components/track-badge";
+import { TrackFilter } from "@/components/track-filter";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card, CardContent } from "@/components/ui/card";
+import { Input } from "@/components/ui/input";
+import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
+import { formatDate, formatInr } from "@/lib/format";
+import { cn } from "@/lib/utils";
+import { AGING_OPTIONS } from "@/types";
+
+const STATUSES = [
+  { value: "active", label: "Active" },
+  { value: "out", label: "Out of stock" },
+  { value: "archived", label: "Archived" },
+  { value: "all", label: "All" },
+] as const;
+
+export default async function InventoryPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ track?: string; aging?: string; status?: string; q?: string; page?: string }>;
+}) {
+  await connection();
+  const session = await auth();
+  if (!session?.user) return null;
+  if (session.user.role !== "ADMIN") redirect("/");
+
+  const params = await searchParams;
+  const data = await getInventoryOverview({
+    track: params.track,
+    aging: params.aging,
+    status: params.status,
+    q: params.q,
+    page: Number(params.page || 1),
+  });
+  const { summary, filters } = data;
+
+  const href = (next: Partial<Record<"track" | "aging" | "status" | "q" | "page", string | null>>) => {
+    const merged: Record<string, string | null | undefined> = {
+      track: filters.track,
+      aging: filters.aging,
+      status: filters.status === "active" ? null : filters.status,
+      q: filters.q || null,
+      ...next,
+    };
+    const query = new URLSearchParams();
+    for (const [key, value] of Object.entries(merged)) if (value) query.set(key, value);
+    const qs = query.toString();
+    return qs ? `/inventory?${qs}` : "/inventory";
+  };
+
+  return (
+    <div className="space-y-6">
+      <div className="flex flex-wrap items-end justify-between gap-4">
+        <div>
+          <h1 className="text-2xl font-semibold tracking-tight">Inventory</h1>
+          <p className="text-sm text-muted-foreground">
+            Stock across all clients. Add or edit stock from a client&apos;s Inventory tab.
+          </p>
+        </div>
+        <TrackFilter
+          basePath="/inventory"
+          active={filters.track}
+          locked={false}
+          params={{
+            status: filters.status === "active" ? undefined : filters.status,
+            aging: filters.aging ?? undefined,
+            q: filters.q || undefined,
+          }}
+        />
+      </div>
+
+      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+        <Stat label="Units in stock" value={String(summary.units)} hint={`${summary.skus} active SKUs · ${summary.outOfStock} out of stock`} />
+        <Stat label="Stock value (excl. GST)" value={formatInr(summary.base)} hint="Base price x units on hand" />
+        <Stat label="Stock value (incl. GST)" value={formatInr(summary.total)} hint={`GST ${formatInr(summary.gst)}`} />
+        <Card>
+          <CardContent className="space-y-1 p-4">
+            <p className="text-xs text-muted-foreground">Idle stock (excl. GST)</p>
+            {(
+              [
+                ["30", summary.aging.d30],
+                ["60", summary.aging.d60],
+                ["90", summary.aging.d90],
+              ] as const
+            ).map(([days, row]) => (
+              <Link
+                key={days}
+                href={href({ aging: days, status: null, page: null })}
+                className="flex items-center justify-between text-sm hover:text-primary"
+              >
+                <span>{days}+ days</span>
+                <span className="tabular-nums">
+                  {row.skus} SKUs · {formatInr(row.base)}
+                </span>
+              </Link>
+            ))}
+          </CardContent>
+        </Card>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-3">
+        <div className="inline-flex gap-1 rounded-xl border bg-card p-1 text-sm">
+          {STATUSES.map((item) => (
+            <Link
+              key={item.value}
+              href={href({ status: item.value === "active" ? null : item.value, aging: null, page: null })}
+              className={cn(
+                "rounded-lg px-3 py-1.5 font-medium",
+                !filters.aging && filters.status === item.value
+                  ? "bg-primary text-primary-foreground"
+                  : "text-muted-foreground hover:bg-accent",
+              )}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <div className="inline-flex gap-1 rounded-xl border bg-card p-1 text-sm">
+          {AGING_OPTIONS.map((item) => (
+            <Link
+              key={item.value}
+              href={href({ aging: filters.aging === item.value ? null : item.value, status: null, page: null })}
+              className={cn(
+                "rounded-lg px-3 py-1.5 font-medium",
+                filters.aging === item.value ? "bg-primary text-primary-foreground" : "text-muted-foreground hover:bg-accent",
+              )}
+            >
+              {item.label}
+            </Link>
+          ))}
+        </div>
+        <form action="/inventory" className="flex gap-2">
+          {filters.track ? <input type="hidden" name="track" value={filters.track} /> : null}
+          {filters.status !== "active" ? <input type="hidden" name="status" value={filters.status} /> : null}
+          {filters.aging ? <input type="hidden" name="aging" value={filters.aging} /> : null}
+          <Input name="q" defaultValue={filters.q} placeholder="SKU, name, HSN or client" className="w-64" />
+          <Button type="submit" variant="outline">
+            Search
+          </Button>
+        </form>
+      </div>
+
+      {data.items.length === 0 ? (
+        <EmptyState
+          icon={Boxes}
+          title="No matching stock"
+          description="Try a different filter, or add stock from a client's Inventory tab."
+        />
+      ) : (
+        <>
+          <div className="overflow-x-auto rounded-2xl border bg-card">
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>SKU</TableHead>
+                  <TableHead>Client</TableHead>
+                  <TableHead>HSN</TableHead>
+                  <TableHead className="text-right">Base / GST</TableHead>
+                  <TableHead className="text-right">In stock</TableHead>
+                  <TableHead className="text-right">Value (excl. / incl. GST)</TableHead>
+                  <TableHead>Last movement</TableHead>
+                  <TableHead />
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {data.items.map((item) => (
+                  <TableRow key={item.id} className={item.isActive ? "" : "opacity-60"}>
+                    <TableCell>
+                      <p className="font-medium">{item.name}</p>
+                      <p className="flex flex-wrap items-center gap-1.5 text-xs text-muted-foreground">
+                        {item.sku || "No SKU"} <TrackBadge track={item.track} className="px-2 py-0 text-[10px]" />
+                        {!item.isActive ? <Badge variant="muted">Archived</Badge> : null}
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <Link href={`/clients/${item.clientId}/inventory`} className="hover:text-primary">
+                        {item.clientName}
+                      </Link>
+                    </TableCell>
+                    <TableCell>{item.hsn || "—"}</TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatInr(item.basePrice)}
+                      <p className="text-xs text-muted-foreground">{item.gstRate}% GST</p>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {item.remaining <= 0 ? <Badge variant="destructive">Out</Badge> : item.remaining}
+                      <p className="text-xs text-muted-foreground">of {item.quantity}</p>
+                    </TableCell>
+                    <TableCell className="text-right tabular-nums">
+                      {formatInr(item.valueBase)}
+                      <p className="text-xs text-muted-foreground">{formatInr(item.valueTotal)}</p>
+                    </TableCell>
+                    <TableCell className="text-xs text-muted-foreground">
+                      {formatDate(item.lastMovementAt)}
+                      <p className={item.idleDays >= 90 && item.remaining > 0 ? "text-destructive" : ""}>
+                        {item.idleDays} days idle
+                      </p>
+                    </TableCell>
+                    <TableCell>
+                      <StockItemActions item={item} />
+                    </TableCell>
+                  </TableRow>
+                ))}
+              </TableBody>
+            </Table>
+          </div>
+          <Pagination page={data.page} pageCount={data.pageCount} hrefFor={(p) => href({ page: String(p) })} />
+        </>
+      )}
+    </div>
+  );
+}
+
+function Stat({ label, value, hint }: { label: string; value: string; hint?: string }) {
+  return (
+    <Card>
+      <CardContent className="space-y-1 p-4">
+        <p className="text-xs text-muted-foreground">{label}</p>
+        <p className="text-xl font-semibold tabular-nums">{value}</p>
+        {hint ? <p className="text-xs text-muted-foreground">{hint}</p> : null}
+      </CardContent>
+    </Card>
+  );
+}

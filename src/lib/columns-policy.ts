@@ -3,15 +3,13 @@ import { ROLES, type ClientColumn, type ColumnVisibility, type ColumnValueType, 
 const allOn = (): ColumnVisibility => ({
   ADMIN: true,
   MANAGER: true,
-  TEAM_LEAD: true,
-  TEAM_MEMBER: true,
+  ACCOUNT_SPECIALIST: true,
 });
 
 const allOff = (): ColumnVisibility => ({
   ADMIN: false,
   MANAGER: false,
-  TEAM_LEAD: false,
-  TEAM_MEMBER: false,
+  ACCOUNT_SPECIALIST: false,
 });
 
 type BuiltinDef = {
@@ -69,7 +67,7 @@ export const BUILTIN_COLUMNS: BuiltinDef[] = [
     key: "owner",
     label: "Owner",
     type: "owner",
-    description: "Assigned team member.",
+    description: "Assigned Account Specialist.",
     visible: allOn(),
     locked: [],
   },
@@ -126,20 +124,27 @@ export function builtinSeed(): ClientColumn[] {
   }));
 }
 
-/** Read column flags, including rows saved before Super Manager was removed. */
+/**
+ * Read column flags. Rows saved before the three-role hierarchy may still hold
+ * SUPER_MANAGER / TEAM_LEAD / TEAM_MEMBER keys. SUPER_MANAGER maps to MANAGER only
+ * when no MANAGER key sits beside it (in that old layout MANAGER was the middle tier).
+ * ACCOUNT_SPECIALIST takes TEAM_MEMBER, else TEAM_LEAD (the more restrictive wins
+ * when both exist, so access is never widened by the migration).
+ */
 export function readColumnVisibility(raw?: Partial<Record<string, boolean>> | null): ColumnVisibility {
   const source = raw ?? {};
-  const legacy = Object.prototype.hasOwnProperty.call(source, "SUPER_MANAGER");
-  const teamLead = Object.prototype.hasOwnProperty.call(source, "TEAM_LEAD")
-    ? Boolean(source.TEAM_LEAD)
-    : legacy
-      ? Boolean(source.MANAGER)
-      : Boolean(source.TEAM_LEAD);
+  const has = (key: string) => Object.prototype.hasOwnProperty.call(source, key);
+  const hasSpecialist = has("ACCOUNT_SPECIALIST");
+  const legacyMembers = [has("TEAM_MEMBER") ? Boolean(source.TEAM_MEMBER) : null, has("TEAM_LEAD") ? Boolean(source.TEAM_LEAD) : null]
+    .filter((value): value is boolean => value !== null);
   return {
     ADMIN: Boolean(source.ADMIN),
-    MANAGER: legacy ? Boolean(source.SUPER_MANAGER) : Boolean(source.MANAGER),
-    TEAM_LEAD: teamLead,
-    TEAM_MEMBER: Boolean(source.TEAM_MEMBER),
+    MANAGER: has("SUPER_MANAGER") ? Boolean(source.SUPER_MANAGER) : Boolean(source.MANAGER),
+    ACCOUNT_SPECIALIST: hasSpecialist
+      ? Boolean(source.ACCOUNT_SPECIALIST)
+      : legacyMembers.length > 0
+        ? legacyMembers.every(Boolean)
+        : false,
   };
 }
 

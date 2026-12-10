@@ -18,7 +18,7 @@ export default async function AccessPage() {
       <div>
         <h1 className="text-2xl font-semibold tracking-tight">Access</h1>
         <p className="text-sm text-muted-foreground">
-          Turn actions and client columns on or off for Manager, Team Lead, and Team Member.
+          Turn actions and client columns on or off for Manager and Account Specialist.
           Admin always configures this screen and does not assign clients.
         </p>
       </div>

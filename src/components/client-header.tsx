@@ -1,18 +1,21 @@
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { Badge } from "@/components/ui/badge";
-import { PLAN_OPTIONS } from "@/types";
+import { TrackBadge } from "@/components/track-badge";
+import { PaymentStatusBadge } from "@/components/payment-status-badge";
 import type { getClientShell } from "@/lib/queries/clients";
+import type { PaymentSummary } from "@/lib/queries/payments";
 
 type Shell = NonNullable<Awaited<ReturnType<typeof getClientShell>>>;
 
-function planLabel(planType: string) {
-  const match = PLAN_OPTIONS.find((option) => option.value === planType);
-  if (match) return match.label;
-  if (!planType || planType === "all") return "All platforms";
-  return planType;
-}
-
-export function ClientHeader({ shell, trackingUrl }: { shell: Shell; trackingUrl: string }) {
+export function ClientHeader({
+  shell,
+  trackingUrl,
+  payment,
+}: {
+  shell: Shell;
+  trackingUrl: string;
+  payment?: PaymentSummary | null;
+}) {
   return (
     <div className="flex flex-wrap items-end justify-between gap-4">
       <div className="min-w-0">
@@ -23,7 +26,8 @@ export function ClientHeader({ shell, trackingUrl }: { shell: Shell; trackingUrl
           {shell.companyName || shell.name || "Client"}
         </h1>
         <p className="mt-1 text-sm text-muted-foreground">
-          {planLabel(shell.planType)} · {shell.progress.completed} of {shell.progress.total} steps
+          <TrackBadge track={shell.track} className="mr-2 align-middle" />
+          {shell.progress.completed} of {shell.progress.total} steps
         </p>
       </div>
       <div className="flex flex-wrap items-center gap-3">
@@ -36,6 +40,9 @@ export function ClientHeader({ shell, trackingUrl }: { shell: Shell; trackingUrl
             />
           </div>
         </div>
+        {payment && payment.total > 0 ? (
+          <PaymentStatusBadge status={payment.status} pending={payment.pending} />
+        ) : null}
         <Badge variant={shell.lifecycleStatus === "active" ? "success" : "destructive"}>
           {shell.lifecycleStatus === "active" ? "Active" : "Rolled back"}
         </Badge>

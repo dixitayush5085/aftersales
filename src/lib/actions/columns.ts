@@ -90,8 +90,7 @@ export async function addClientColumn(input: {
     visible: {
       ADMIN: true,
       MANAGER: Boolean(input.visible.MANAGER),
-      TEAM_LEAD: Boolean(input.visible.TEAM_LEAD),
-      TEAM_MEMBER: Boolean(input.visible.TEAM_MEMBER),
+      ACCOUNT_SPECIALIST: Boolean(input.visible.ACCOUNT_SPECIALIST),
     },
   });
   clearColumnCache();

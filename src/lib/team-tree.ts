@@ -1,4 +1,4 @@
-import type { Role } from "@/types";
+import type { Role, Track } from "@/types";
 
 export type StaffPerson = {
   id: string;
@@ -6,6 +6,8 @@ export type StaffPerson = {
   email: string;
   role: Role;
   isActive: boolean;
+  /** Track this person is limited to, or "" for all tracks. */
+  track: Track | "";
   managerId: string;
   groupId: string;
   inviteToken: string;
@@ -18,9 +20,10 @@ export type TreeNode = StaffPerson & {
 
 export type OrgChart = {
   admins: StaffPerson[];
+  /** One branch per Manager, with their Account Specialists as reports. */
   branches: TreeNode[];
-  unlinkedLeads: TreeNode[];
-  unlinkedMembers: StaffPerson[];
+  /** Account Specialists with no (or an unknown) Manager. */
+  unlinkedSpecialists: StaffPerson[];
 };
 
 function byName(a: { name: string }, b: { name: string }) {
@@ -30,36 +33,21 @@ function byName(a: { name: string }, b: { name: string }) {
 export function buildOrg(staff: StaffPerson[]): OrgChart {
   const admins = staff.filter((s) => s.role === "ADMIN").sort(byName);
   const managers = staff.filter((s) => s.role === "MANAGER").sort(byName);
-  const leads = staff.filter((s) => s.role === "TEAM_LEAD").sort(byName);
-  const members = staff.filter((s) => s.role === "TEAM_MEMBER").sort(byName);
+  const specialists = staff.filter((s) => s.role === "ACCOUNT_SPECIALIST").sort(byName);
 
-  const usedLeads = new Set<string>();
-  const usedMembers = new Set<string>();
-
-  function leadNode(lead: StaffPerson): TreeNode {
-    const reports = members
-      .filter((member) => member.managerId === lead.id)
-      .map((member) => {
-        usedMembers.add(member.id);
-        return { ...member, reports: [], parentId: lead.id };
-      });
-    return { ...lead, reports };
-  }
-
+  const linked = new Set<string>();
   const branches = managers.map((manager) => {
-    const reports = leads
-      .filter((lead) => lead.managerId === manager.id)
-      .map((lead) => {
-        usedLeads.add(lead.id);
-        return { ...leadNode(lead), parentId: manager.id };
+    const reports = specialists
+      .filter((person) => person.managerId === manager.id)
+      .map((person) => {
+        linked.add(person.id);
+        return { ...person, reports: [], parentId: manager.id };
       });
     return { ...manager, reports };
   });
 
-  const unlinkedLeads = leads.filter((lead) => !usedLeads.has(lead.id)).map(leadNode);
-  const unlinkedMembers = members.filter((member) => !usedMembers.has(member.id));
-
-  return { admins, branches, unlinkedLeads, unlinkedMembers };
+  const unlinkedSpecialists = specialists.filter((person) => !linked.has(person.id));
+  return { admins, branches, unlinkedSpecialists };
 }
 
 export function countReports(node: TreeNode): number {

@@ -10,9 +10,10 @@ import { AssignForm } from "@/components/assign-form";
 import type { ClientListItem } from "@/lib/queries/clients";
 import { RelativeTime } from "@/components/relative-time";
 import { formatDate, formatInr, gstLabel } from "@/lib/format";
-import type { ClientColumn } from "@/types";
+import type { ClientColumn, Track } from "@/types";
+import { TrackBadge } from "@/components/track-badge";
 
-type AmOption = { id: string; name: string; email: string };
+type AmOption = { id: string; name: string; email: string; track?: Track | null };
 
 export function ClientsTable({
   rows,
@@ -83,7 +84,9 @@ export function ClientsTable({
 function assignCell(row: ClientListItem, ams?: AmOption[]) {
   if (!ams) return undefined;
   if (row.primaryAmId) return null;
-  return <AssignForm clientId={row.id} ams={ams} />;
+  // Only offer Account Specialists who can work this client's track.
+  const eligible = ams.filter((am) => !am.track || am.track === row.track);
+  return <AssignForm clientId={row.id} ams={eligible} />;
 }
 
 function Header({ columns, assign }: { columns: ClientColumn[]; assign: boolean }) {
@@ -121,9 +124,12 @@ function cellValue(col: ClientColumn, row: ClientListItem): ReactNode {
     case "name":
       return (
         <>
-          <Link href={`/clients/${row.id}`} className="font-medium group-hover:text-primary">
-            {row.companyName || row.name}
-          </Link>
+          <div className="flex flex-wrap items-center gap-2">
+            <Link href={`/clients/${row.id}`} className="font-medium group-hover:text-primary">
+              {row.companyName || row.name}
+            </Link>
+            <TrackBadge track={row.track} className="px-2 py-0 text-[10px]" />
+          </div>
           {row.companyName && row.name ? (
             <p className="text-xs text-muted-foreground">{row.name}</p>
           ) : null}

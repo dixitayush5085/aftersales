@@ -10,8 +10,7 @@ const ClientColumnSchema = new Schema(
     visible: {
       ADMIN: { type: Boolean, default: true },
       MANAGER: { type: Boolean, default: false },
-      TEAM_LEAD: { type: Boolean, default: false },
-      TEAM_MEMBER: { type: Boolean, default: false },
+      ACCOUNT_SPECIALIST: { type: Boolean, default: false },
     },
   },
   { timestamps: true },

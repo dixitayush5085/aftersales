@@ -66,7 +66,20 @@ export function ClientOverview({ data }: { data: Workspace }) {
                 <p className="text-xl font-semibold tabular-nums">{formatInr(Number(client.salesAmount))}</p>
               </div>
             ) : null}
-            {see("gst") ? <p>GST: {gstLabel(client.gstStatus)}</p> : null}
+            {see("gst") ? (
+              <p>
+                GST: {gstLabel(client.gstStatus)}
+                {client.gstRate != null ? ` · ${client.gstRate}% rate` : ""}
+              </p>
+            ) : null}
+            {see("planAmount") && client.salesAmount != null && client.gstRate ? (
+              <p className="text-xs text-muted-foreground">
+                {(() => {
+                  const taxable = Math.round((Number(client.salesAmount) * 10000) / (100 + client.gstRate)) / 100;
+                  return `Taxable ${formatInr(taxable)} + GST ${formatInr(Math.round((Number(client.salesAmount) - taxable) * 100) / 100)} (amount is GST-inclusive)`;
+                })()}
+              </p>
+            ) : null}
             {see("sourceCode") ? <p>Source: {client.sourceCode || "—"}</p> : null}
             {see("owner") ? <p>Owner: {client.primaryAmName || "Unassigned"}</p> : null}
             {see("saleDate") ? <p>Sale date: {formatDate(client.saleDate)}</p> : null}
@@ -87,6 +100,14 @@ export function ClientOverview({ data }: { data: Workspace }) {
                   await updateClientExtras(client.id, {
                     companyName: String(formData.get("companyName") ?? ""),
                     gstin: String(formData.get("gstin") ?? ""),
+                    ...(see("planAmount")
+                      ? {
+                          gstRate:
+                            String(formData.get("gstRate") ?? "").trim() === ""
+                              ? null
+                              : Number(formData.get("gstRate")),
+                        }
+                      : {}),
                     gstStatus: String(formData.get("gstStatus") ?? "") as GstStatus,
                     planType: String(formData.get("planType") ?? ""),
                     notes: String(formData.get("notes") ?? ""),
@@ -122,11 +143,25 @@ export function ClientOverview({ data }: { data: Workspace }) {
                   ))}
                 </select>
               </div>
+              {see("planAmount") ? (
+                <div className="space-y-1">
+                  <Label>GST rate % (on contract amount)</Label>
+                  <Input
+                    name="gstRate"
+                    type="number"
+                    min={0}
+                    max={100}
+                    step="0.01"
+                    defaultValue={client.gstRate ?? ""}
+                    placeholder="Not set"
+                  />
+                </div>
+              ) : null}
               <div className="space-y-1">
-                <Label>Plan type</Label>
+                <Label>Track</Label>
                 <select
                   name="planType"
-                  defaultValue={client.planType || "all"}
+                  defaultValue={client.track}
                   className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
                 >
                   {PLAN_OPTIONS.map((opt) => (

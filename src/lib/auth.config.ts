@@ -23,14 +23,14 @@ export const authConfig = {
       if (user) {
         const nextUser = user as { id?: string; role?: Role };
         token.id = String(nextUser.id ?? "");
-        token.role = nextUser.role ?? "TEAM_MEMBER";
+        token.role = nextUser.role ?? "ACCOUNT_SPECIALIST";
       }
       return token;
     },
     session({ session, token }) {
       if (session.user) {
         session.user.id = String(token.id ?? "");
-        session.user.role = (token.role as Role) ?? "TEAM_MEMBER";
+        session.user.role = (token.role as Role) ?? "ACCOUNT_SPECIALIST";
       }
       return session;
     },

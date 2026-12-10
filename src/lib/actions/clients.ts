@@ -4,11 +4,21 @@ import { revalidatePath } from "next/cache";
 import { Types } from "mongoose";
 import { dbConnect } from "@/lib/db";
 import { logClientActivity } from "@/lib/activity";
-import { platformsForPlan } from "@/lib/plan-platforms";
+import { isTrack, normalizeTrack, platformsForTrack, trackOf } from "@/lib/tracks";
+import { istParts } from "@/lib/ist-date";
+import { clientProofUrl } from "@/lib/proof";
+import { round2, validGstRate } from "@/lib/payments-math";
+import { linePricing } from "@/lib/inventory-math";
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/secret-box";
-import { assertCanAccessClient, assignableTeamMemberIds, canAssignClients, requireUser } from "@/lib/rbac";
+import {
+  assertCanAccessClient,
+  assignableSpecialistIds,
+  canAssignClients,
+  requireUser,
+  trackScopeFor,
+} from "@/lib/rbac";
 import { Client } from "@/models/client";
-import { Assignment, SaleLog, Target } from "@/models/ops";
+import { Assignment, InventoryItem, SaleLog, StockMovement, Target } from "@/models/ops";
 import { Milestone, PlatformAccount } from "@/models/platform";
 import { User } from "@/models/user";
 import {
@@ -25,20 +35,28 @@ export async function assignPrimaryAm(clientId: string, amId: string) {
   if (!(await canAssignClients(user.role))) throw new Error("Forbidden");
   await dbConnect();
 
-  const allowed = await assignableTeamMemberIds(user);
+  const allowed = await assignableSpecialistIds(user);
   if (allowed !== "all" && !allowed.includes(String(amId))) {
-    throw new Error("You can only assign a team member on your team");
+    throw new Error("You can only assign an Account Specialist on your team");
   }
 
   const am = await User.findOne({
     _id: amId,
-    role: "TEAM_MEMBER",
+    role: "ACCOUNT_SPECIALIST",
     isActive: true,
   });
-  if (!am) throw new Error("Team member not found");
+  if (!am) throw new Error("Account Specialist not found");
 
   const client = await Client.findById(clientId);
   if (!client || client.lifecycleStatus !== "active") throw new Error("Client not found");
+
+  // The assigner and the assignee must both be allowed to work this client's track.
+  const clientTrack = trackOf(client);
+  const assignerScope = await trackScopeFor(user);
+  if (assignerScope && assignerScope !== clientTrack) throw new Error("Client is outside your track");
+  if (am.track && am.track !== clientTrack) {
+    throw new Error(`${am.name} works on a different track`);
+  }
 
   client.primaryAmId = new Types.ObjectId(amId);
   await client.save();
@@ -68,6 +86,8 @@ export async function updateClientExtras(
     companyName?: string;
     gstin?: string;
     planType?: string;
+    /** Percent, or null to clear. */
+    gstRate?: number | null;
     gstStatus?: string;
     notes?: string;
     address?: string;
@@ -80,10 +100,32 @@ export async function updateClientExtras(
   const user = await requireUser();
   await assertCanAccessClient(user, clientId);
   await dbConnect();
+
+  // Track change: only when the canonical track actually differs. Re-saving a legacy
+  // planType (e.g. "flipkart") with no real change leaves the client's platforms alone.
+  let nextTrack: ReturnType<typeof normalizeTrack> | null = null;
+  if (data.planType !== undefined) {
+    const current = await Client.findById(clientId).select("track planType").lean();
+    const requested = normalizeTrack(data.planType);
+    if (current && requested !== trackOf(current)) {
+      const scope = await trackScopeFor(user);
+      if (scope && scope !== requested) {
+        throw new Error("You can only move clients within your own track");
+      }
+      nextTrack = requested;
+    }
+  }
+
+  const { canSeeColumn } = await import("@/lib/columns");
+  const canEditGst = data.gstRate !== undefined && (await canSeeColumn(user.role, "planAmount"));
+
   const set: Record<string, unknown> = {
     ...(data.companyName !== undefined ? { companyName: data.companyName } : {}),
     ...(data.gstin !== undefined ? { gstin: data.gstin } : {}),
-    ...(data.planType !== undefined ? { planType: data.planType } : {}),
+    ...(nextTrack ? { planType: nextTrack, track: nextTrack } : {}),
+    ...(canEditGst && (data.gstRate === null || (data.gstRate !== undefined && validGstRate(data.gstRate)))
+      ? { gstRate: data.gstRate }
+      : {}),
     ...(data.gstStatus && (GST_STATUSES as readonly string[]).includes(data.gstStatus)
       ? { gstStatus: data.gstStatus }
       : {}),
@@ -104,8 +146,8 @@ export async function updateClientExtras(
   }
   await Client.updateOne({ _id: clientId }, { $set: set });
   let profileMessage = "Updated business profile";
-  if (data.planType !== undefined) {
-    const included = new Set(platformsForPlan(data.planType));
+  if (nextTrack) {
+    const included = new Set(platformsForTrack(nextTrack));
     const skipped: string[] = [];
     for (const platform of PLATFORMS) {
       const existing = await PlatformAccount.findOne({
@@ -188,14 +230,19 @@ export async function listAssignableAms() {
   if (!(await canAssignClients(user.role))) return [];
   await dbConnect();
 
-  const allowed = await assignableTeamMemberIds(user);
-  const filter: Record<string, unknown> = { role: "TEAM_MEMBER", isActive: true };
+  const allowed = await assignableSpecialistIds(user);
+  const filter: Record<string, unknown> = { role: "ACCOUNT_SPECIALIST", isActive: true };
   if (allowed !== "all") {
     filter._id = { $in: allowed.map((id) => new Types.ObjectId(id)) };
   }
 
-  const ams = await User.find(filter).select("name email").sort({ name: 1 }).lean();
-  return ams.map((a) => ({ id: String(a._id), name: a.name, email: a.email }));
+  const ams = await User.find(filter).select("name email track").sort({ name: 1 }).lean();
+  return ams.map((a) => ({
+    id: String(a._id),
+    name: a.name,
+    email: a.email,
+    track: isTrack(a.track) ? a.track : null,
+  }));
 }
 
 export async function saveSellerCredentials(
@@ -252,41 +299,111 @@ export async function revealSellerPassword(accountId: string) {
 }
 
 /**
- * Inventory write hook. Stock lots, remaining quantity, and payment-proof orders
- * stay in the schema for the next inventory pass, and this action does not create them.
+ * Log a sale. With `itemId` the sale is priced from, and deducted from, that SKU:
+ *  - stock is taken with ONE conditional update (`remaining >= units`, item active, same
+ *    client) so concurrent sales can never push it negative or oversell;
+ *  - `amount` defaults to the SKU's GST-inclusive line total but may be overridden
+ *    (discount / negotiated price);
+ *  - if saving the sale then fails, the units are put back.
+ * Without `itemId` it behaves as before (free-text SKU, no stock effect).
  */
-export async function addStockOrder(
+export async function logClientSale(
   clientId: string,
-  _data: {
+  data: {
+    amount?: number;
+    units: number;
+    itemId?: string;
+    sku?: string;
     notes: string;
-    proofUrl: string;
-    items: { name: string; quantity: number; unitPrice: number }[];
+    proofUrl?: string;
   },
 ) {
   const user = await requireUser();
   await assertCanAccessClient(user, clientId);
-  throw new Error("Inventory recording is not available yet");
-}
-
-export async function logClientSale(
-  clientId: string,
-  data: { amount: number; units: number; sku?: string; notes: string; proofUrl?: string },
-) {
-  const user = await requireUser();
-  await assertCanAccessClient(user, clientId);
-  if (data.amount <= 0) throw new Error("Sale amount is required");
   await dbConnect();
+  const proofUrl = clientProofUrl(clientId, data.proofUrl);
+  const notes = (data.notes || "").trim();
+  const now = new Date();
+
+  if (data.itemId) {
+    if (!Types.ObjectId.isValid(data.itemId)) throw new Error("Choose a SKU");
+    const units = Number(data.units);
+    if (!Number.isInteger(units) || units < 1) throw new Error("Units must be a whole number, at least 1");
+
+    // Atomic claim of stock.
+    const item = await InventoryItem.findOneAndUpdate(
+      {
+        _id: data.itemId,
+        clientId: new Types.ObjectId(clientId),
+        isActive: true,
+        remaining: { $gte: units },
+      },
+      { $inc: { remaining: -units }, $set: { lastMovementAt: now } },
+      { returnDocument: "after" },
+    );
+    if (!item) {
+      const current = await InventoryItem.findOne({ _id: data.itemId, clientId }).select("remaining isActive sku").lean();
+      if (!current || !current.isActive) throw new Error("That SKU is not available");
+      if (current.remaining <= 0) throw new Error(`${current.sku ?? "SKU"} is out of stock`);
+      throw new Error(`Only ${current.remaining} in stock for ${current.sku ?? "this SKU"}`);
+    }
+
+    const pricing = linePricing(item.basePricePaise, item.gstRate, units);
+    const amount = data.amount && data.amount > 0 ? round2(data.amount) : pricing.total;
+    if (amount <= 0) throw new Error("Sale amount is required");
+
+    let sale;
+    try {
+      sale = await SaleLog.create({
+        clientId,
+        userId: user.id,
+        amount,
+        units,
+        itemId: item._id,
+        sku: item.sku ?? "",
+        unitBasePricePaise: item.basePricePaise,
+        gstRate: item.gstRate,
+        notes,
+        proofUrl,
+        soldAt: now,
+      });
+    } catch (error) {
+      await InventoryItem.updateOne({ _id: item._id }, { $inc: { remaining: units } });
+      throw error;
+    }
+    await StockMovement.create({
+      itemId: item._id,
+      clientId,
+      type: "sale",
+      delta: -units,
+      balanceAfter: item.remaining,
+      refId: sale._id,
+      actorId: user.id,
+      at: now,
+    });
+    await logClientActivity({
+      clientId,
+      actorId: user.id,
+      kind: "sale",
+      message: `Logged sale ${formatQuiet(amount)} · ${units} × ${item.sku ?? item.name}`,
+    });
+    refreshClient(clientId);
+    revalidatePath("/");
+    revalidatePath("/inventory");
+    return;
+  }
+
+  if (!data.amount || data.amount <= 0) throw new Error("Sale amount is required");
   const sku = (data.sku || "").trim();
-  const proofUrl = saleProofUrl(clientId, data.proofUrl);
   await SaleLog.create({
     clientId,
     userId: user.id,
     amount: data.amount,
     units: Math.max(0, data.units || 0),
     sku,
-    notes: data.notes.trim(),
+    notes,
     proofUrl,
-    soldAt: new Date(),
+    soldAt: now,
   });
   await logClientActivity({
     clientId,
@@ -312,10 +429,10 @@ export async function addClientNote(clientId: string, message: string, kind: "no
 export async function setMyMonthlyTarget(amount: number) {
   const user = await requireUser();
   if (amount < 0) throw new Error("Target cannot be negative");
-  const now = new Date();
+  const { year, month } = istParts();
   await dbConnect();
   await Target.findOneAndUpdate(
-    { userId: new Types.ObjectId(user.id), year: now.getFullYear(), month: now.getMonth() + 1 },
+    { userId: new Types.ObjectId(user.id), year, month },
     { $set: { amount } },
     { upsert: true },
   );
@@ -328,15 +445,4 @@ function formatQuiet(amount: number) {
 
 function refreshClient(clientId: string) {
   revalidatePath(`/clients/${clientId}`, "layout");
-}
-
-function saleProofUrl(clientId: string, proofUrl: string | undefined) {
-  const url = (proofUrl || "").trim();
-  if (!url) return "";
-  const prefix = `/api/uploads/${clientId}/`;
-  const name = url.startsWith(prefix) ? url.slice(prefix.length) : "";
-  if (!/^[a-f0-9]{32}\.(jpg|png|webp|pdf)$/.test(name)) {
-    throw new Error("Proof file is not for this client");
-  }
-  return url;
 }

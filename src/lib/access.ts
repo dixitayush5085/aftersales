@@ -17,18 +17,19 @@ export async function getAccessMatrix(): Promise<Record<Role, PermissionSet>> {
   await dbConnect();
   const rows = await RoleAccess.find().lean();
   const byRole = new Map(rows.map((row) => [String(row.role), row.permissions as Partial<PermissionSet>]));
-  const legacy = byRole.has("SUPER_MANAGER");
+  // Legacy rows are rewritten by migrate-hierarchy.ts; the fallbacks below keep
+  // permissions sensible if a row has not been migrated yet.
   const pick = (role: Role) => {
-    if (!legacy) return byRole.get(role);
+    const stored = byRole.get(role);
+    if (stored) return stored;
     if (role === "MANAGER") return byRole.get("SUPER_MANAGER");
-    if (role === "TEAM_LEAD") return byRole.get("MANAGER");
-    return byRole.get(role);
+    if (role === "ACCOUNT_SPECIALIST") return byRole.get("TEAM_MEMBER") ?? byRole.get("TEAM_LEAD");
+    return undefined;
   };
   const matrix = {
     ADMIN: mergeRoleAccess("ADMIN", pick("ADMIN")),
     MANAGER: mergeRoleAccess("MANAGER", pick("MANAGER")),
-    TEAM_LEAD: mergeRoleAccess("TEAM_LEAD", pick("TEAM_LEAD")),
-    TEAM_MEMBER: mergeRoleAccess("TEAM_MEMBER", pick("TEAM_MEMBER")),
+    ACCOUNT_SPECIALIST: mergeRoleAccess("ACCOUNT_SPECIALIST", pick("ACCOUNT_SPECIALIST")),
   };
   cache = { at: Date.now(), matrix };
   return matrix;

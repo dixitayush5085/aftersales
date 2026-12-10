@@ -4,7 +4,8 @@ import Link from "next/link";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
 import { columnsForRole } from "@/lib/columns";
-import { canAssignClients } from "@/lib/rbac";
+import { canAssignClients, effectiveTrack, trackScopeFor } from "@/lib/rbac";
+import { TrackFilter } from "@/components/track-filter";
 import { listAssignableAms } from "@/lib/actions/clients";
 import { listClients } from "@/lib/queries/clients";
 import { ClientsTable } from "@/components/clients-table";
@@ -16,7 +17,7 @@ import { Button } from "@/components/ui/button";
 export default async function ClientsPage({
   searchParams,
 }: {
-  searchParams: Promise<{ page?: string; q?: string }>;
+  searchParams: Promise<{ page?: string; q?: string; track?: string }>;
 }) {
   await connection();
   const session = await auth();
@@ -24,9 +25,13 @@ export default async function ClientsPage({
   const params = await searchParams;
   const page = Number(params.page || 1);
   const q = params.q || "";
+  const [track, scope] = await Promise.all([
+    effectiveTrack(session.user, params.track),
+    trackScopeFor(session.user),
+  ]);
   const canAssign = await canAssignClients(session.user.role);
   const [{ items, pageCount, total }, ams, columns] = await Promise.all([
-    listClients({ user: session.user, page, q }),
+    listClients({ user: session.user, page, q, track }),
     canAssign ? listAssignableAms() : Promise.resolve([]),
     columnsForRole(session.user.role),
   ]);
@@ -38,6 +43,12 @@ export default async function ClientsPage({
           <h1 className="text-2xl font-semibold tracking-tight">Clients</h1>
           <p className="text-sm text-muted-foreground">{total} in your view</p>
         </div>
+        <TrackFilter
+          basePath="/clients"
+          active={track}
+          locked={Boolean(scope)}
+          params={{ q: q || undefined }}
+        />
         <Suspense fallback={<div className="h-10 w-80 rounded-lg bg-muted" />}>
           <SearchField defaultValue={q} placeholder="Search name, mobile, company" />
         </Suspense>
@@ -70,7 +81,9 @@ export default async function ClientsPage({
           <Pagination
             page={page}
             pageCount={pageCount}
-            hrefFor={(p) => `/clients?page=${p}${q ? `&q=${encodeURIComponent(q)}` : ""}`}
+            hrefFor={(p) =>
+              `/clients?page=${p}${q ? `&q=${encodeURIComponent(q)}` : ""}${track ? `&track=${track}` : ""}`
+            }
           />
         </>
       )}

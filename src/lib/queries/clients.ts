@@ -6,6 +6,7 @@ import {
   canAssignClients,
   canSeeRolledBack,
   clientMatchFor,
+  effectiveTrack,
   visibleUserIds,
   type SessionUser,
 } from "@/lib/rbac";
@@ -15,7 +16,25 @@ import { SaleLog, Target } from "@/models/ops";
 import { User } from "@/models/user";
 import { Milestone, PlatformAccount } from "@/models/platform";
 import { idString } from "@/lib/utils";
-import { normalizeRole, type ClientColumn, type Platform, type PlatformStatus, type Role } from "@/types";
+import {
+  normalizeRole,
+  TRACKS,
+  type ClientColumn,
+  type Platform,
+  type PlatformStatus,
+  type Role,
+  type Track,
+} from "@/types";
+import { trackOf } from "@/lib/tracks";
+import { getPaymentRollup } from "@/lib/queries/payments";
+import {
+  clampPeriodForRole,
+  istMonthRange,
+  periodFilter,
+  periodKey,
+  periodLabel,
+  type Period,
+} from "@/lib/ist-date";
 
 export type ClientListItem = {
   id: string;
@@ -30,6 +49,7 @@ export type ClientListItem = {
   sourceCode: string;
   companyName: string;
   lifecycleStatus: string;
+  track: Track;
   primaryAmId: string;
   primaryAmName: string;
   createdAt: string;
@@ -54,11 +74,13 @@ export async function listClients(opts: {
   page?: number;
   q?: string;
   unassignedOnly?: boolean;
+  /** Optional track filter. Ignored when the user is already scoped to a track. */
+  track?: string | null;
 }) {
   await dbConnect();
   const page = Math.max(1, opts.page ?? 1);
   const [match, visibleCols] = await Promise.all([
-    clientMatchFor(opts.user),
+    clientMatchFor(opts.user, opts.track),
     columnsForRole(opts.user.role),
   ]);
   const show = new Set(visibleCols.map((col) => col.key));
@@ -127,6 +149,7 @@ export async function listClients(opts: {
     sourceCode: show.has("sourceCode") ? r.sourceCode || "" : "",
     companyName: r.companyName || "",
     lifecycleStatus: r.lifecycleStatus,
+    track: trackOf(r),
     primaryAmId: r.primaryAmId ? String(r.primaryAmId) : "",
     primaryAmName: show.has("owner") && r.primaryAmId ? amMap.get(String(r.primaryAmId)) || "" : "",
     createdAt: r.createdAt ? new Date(r.createdAt).toISOString() : "",
@@ -150,9 +173,14 @@ export async function listClients(opts: {
   };
 }
 
-export async function getDashboard(user: SessionUser) {
+export async function getDashboard(user: SessionUser, opts: { track?: string | null } = {}) {
   await dbConnect();
-  const match = await clientMatchFor(user);
+  const track = await effectiveTrack(user, opts.track);
+  const trackFilter = track ? { track } : {};
+  const [match, scopeMatch] = await Promise.all([
+    clientMatchFor(user, opts.track),
+    clientMatchFor(user),
+  ]);
   const canInbox = await canAssignClients(user.role);
   const canRolled = await canSeeRolledBack(user.role);
   const canAmount = await canSeeColumn(user.role, "planAmount");
@@ -160,25 +188,29 @@ export async function getDashboard(user: SessionUser) {
   const [active, unassignedCount, rolledBack] = await Promise.all([
     Client.countDocuments({ ...match, lifecycleStatus: "active" } as never),
     canInbox
-      ? Client.countDocuments({ lifecycleStatus: "active", primaryAmId: null })
+      ? Client.countDocuments({ lifecycleStatus: "active", primaryAmId: null, ...trackFilter })
       : Promise.resolve(0),
     canRolled
-      ? Client.countDocuments({ lifecycleStatus: "rolled_back" })
+      ? Client.countDocuments({ lifecycleStatus: "rolled_back", ...trackFilter })
       : Promise.resolve(0),
   ]);
 
   const unassigned = canInbox
-    ? await Client.find({ lifecycleStatus: "active", primaryAmId: null })
+    ? await Client.find({ lifecycleStatus: "active", primaryAmId: null, ...trackFilter })
         .sort({ createdAt: -1 })
         .limit(6)
-        .select(canAmount ? "name companyName mobile createdAt salesAmount" : "name companyName mobile createdAt")
+        .select(
+          canAmount
+            ? "name companyName mobile createdAt salesAmount track planType"
+            : "name companyName mobile createdAt track planType",
+        )
         .lean()
     : [];
 
   const recent = await Client.find({ ...match, lifecycleStatus: "active" } as never)
     .sort({ createdAt: -1 })
     .limit(6)
-    .select("name companyName mobile createdAt primaryAmId")
+    .select("name companyName mobile createdAt primaryAmId track planType")
     .lean();
 
   const scoped = await Client.find({ ...match, lifecycleStatus: "active" } as never)
@@ -221,12 +253,12 @@ export async function getDashboard(user: SessionUser) {
     : [];
   const visibleMap = new Map(blockedClients.map((c) => [String(c._id), c]));
 
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // Current month in IST, bounded on both ends.
+  const range = istMonthRange();
   const scopeIds = await visibleUserIds(user);
   const targetFilter: Record<string, unknown> = {
-    year: now.getFullYear(),
-    month: now.getMonth() + 1,
+    year: range.year,
+    month: range.month,
   };
   if (scopeIds !== "all") {
     targetFilter.userId = { $in: scopeIds.map((id) => new Types.ObjectId(id)) };
@@ -235,35 +267,49 @@ export async function getDashboard(user: SessionUser) {
     Target.find(targetFilter).select("userId amount").lean(),
     scopedIds.length
       ? SaleLog.aggregate([
-          { $match: { clientId: { $in: scopedIds }, soldAt: { $gte: monthStart } } },
+          { $match: { clientId: { $in: scopedIds }, soldAt: { $gte: range.start, $lt: range.end } } },
           { $group: { _id: null, total: { $sum: "$amount" } } },
         ])
       : Promise.resolve([]),
   ]);
+  const trackRows = await Client.aggregate<{ _id: string | null; count: number }>([
+    { $match: { ...scopeMatch, lifecycleStatus: "active" } },
+    { $group: { _id: "$track", count: { $sum: 1 } } },
+  ]);
+  const byTrack = Object.fromEntries(TRACKS.map((t) => [t, 0])) as Record<Track, number>;
+  for (const row of trackRows) {
+    // Rows without a stored track (not yet backfilled) count as All Platforms.
+    const key = (TRACKS as readonly string[]).includes(String(row._id)) ? (row._id as Track) : "all_platforms";
+    byTrack[key] += row.count;
+  }
+  const payments = canAmount ? await getPaymentRollup(scopedIds, range) : null;
   const personal = targets.find((row) => String(row.userId) === user.id);
   const rolledTarget = targets.reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
 
   return {
+    track,
+    byTrack,
+    payments,
     counts: { active, unassigned: unassignedCount, rolledBack, openSteps },
     target: {
       amount: rolledTarget,
       personal: Number(personal?.amount ?? 0),
       achieved: Number(achieved[0]?.total ?? 0),
-      monthLabel: now.toLocaleString("en-IN", { month: "long", year: "numeric" }),
+      monthLabel: range.label,
+      monthKey: range.key,
       scopeLabel:
         user.role === "ADMIN"
           ? "All active clients"
           : user.role === "MANAGER"
-            ? "Your team leads and their members"
-            : user.role === "TEAM_LEAD"
-              ? "You and your team members"
-              : "Clients assigned to you",
+            ? "You and your Account Specialists"
+            : "Clients assigned to you",
     },
     unassigned: unassigned.map((c) => ({
       id: idString(c._id),
       title: c.companyName || c.name || c.mobile,
       mobile: c.mobile,
       createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : "",
+      track: trackOf(c),
       salesAmount: canAmount ? c.salesAmount ?? 0 : null,
     })),
     recent: recent.map((c) => ({
@@ -271,6 +317,7 @@ export async function getDashboard(user: SessionUser) {
       title: c.companyName || c.name || c.mobile,
       mobile: c.mobile,
       createdAt: c.createdAt ? new Date(c.createdAt).toISOString() : "",
+      track: trackOf(c),
     })),
     blocked: blocked.map((m) => {
       const account = accountMap.get(String(m.platformAccountId));
@@ -289,7 +336,7 @@ export async function getDashboard(user: SessionUser) {
 export async function getClientShell(clientId: string) {
   await dbConnect();
   const client = await Client.findById(clientId)
-    .select("name companyName planType lifecycleStatus trackingToken")
+    .select("name companyName planType track lifecycleStatus trackingToken")
     .lean();
   if (!client) return null;
   const platforms = await PlatformAccount.find({ clientId: client._id }).select("status").lean();
@@ -310,6 +357,7 @@ export async function getClientShell(clientId: string) {
     name: client.name || "",
     companyName: client.companyName || "",
     planType: client.planType || "",
+    track: trackOf(client),
     lifecycleStatus: client.lifecycleStatus,
     trackingToken: client.trackingToken,
     progress: milestoneProgress(
@@ -355,11 +403,13 @@ export async function getClientOverview(clientId: string, role?: Role) {
       address: client.address || "",
       pincode: client.pincode || "",
       gstStatus: client.gstStatus,
+      gstRate: typeof client.gstRate === "number" ? client.gstRate : null,
       salesAmount: see("planAmount") ? client.salesAmount ?? 0 : null,
       saleDate: see("saleDate") && client.saleDate ? new Date(client.saleDate).toISOString() : null,
       companyName: client.companyName || "",
       gstin: client.gstin || "",
       planType: client.planType || "",
+      track: trackOf(client),
       notes: client.notes || "",
       lifecycleStatus: client.lifecycleStatus,
       trackingToken: client.trackingToken,
@@ -400,15 +450,27 @@ export async function getClientOverview(clientId: string, role?: Role) {
   };
 }
 
-export async function listClientSales(clientId: string) {
+const HISTORY_PAGE_SIZE = 50;
+
+export async function listClientSales(
+  clientId: string,
+  opts: { period: Period; page?: number; role: Role },
+) {
   await dbConnect();
-  const now = new Date();
-  const monthStart = new Date(now.getFullYear(), now.getMonth(), 1);
+  // Enforced here as well as in the page, so no caller can skip the clamp.
+  const period = clampPeriodForRole(opts.period, opts.role);
+  const page = Math.max(1, opts.page ?? 1);
   const clientObjectId = new Types.ObjectId(clientId);
-  const [rows, month] = await Promise.all([
-    SaleLog.find({ clientId: clientObjectId }).sort({ soldAt: -1 }).limit(40).lean(),
+  const filter = { clientId: clientObjectId, ...periodFilter("soldAt", period) };
+  const [total, rows, sum] = await Promise.all([
+    SaleLog.countDocuments(filter),
+    SaleLog.find(filter)
+      .sort({ soldAt: -1 })
+      .skip((page - 1) * HISTORY_PAGE_SIZE)
+      .limit(HISTORY_PAGE_SIZE)
+      .lean(),
     SaleLog.aggregate([
-      { $match: { clientId: clientObjectId, soldAt: { $gte: monthStart } } },
+      { $match: filter },
       { $group: { _id: null, total: { $sum: "$amount" } } },
     ]),
   ]);
@@ -419,7 +481,15 @@ export async function listClientSales(clientId: string) {
     .lean();
   const people = new Map(actors.map((a) => [String(a._id), a]));
   return {
-    monthTotal: Number(month[0]?.total ?? 0),
+    restricted: clampPeriodForRole({ kind: "all" }, opts.role).kind === "month",
+    period: periodKey(period),
+    periodLabel: periodLabel(period),
+    page,
+    pageSize: HISTORY_PAGE_SIZE,
+    total,
+    pageCount: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
+    /** Sum of every sale in the period, not just the current page. */
+    periodTotal: Number(sum[0]?.total ?? 0),
     entries: rows.map((row) => {
       const actor = people.get(String(row.userId));
       return {
@@ -437,26 +507,47 @@ export async function listClientSales(clientId: string) {
   };
 }
 
-export async function listClientActivity(clientId: string) {
+export async function listClientActivity(
+  clientId: string,
+  opts: { period: Period; page?: number; role: Role },
+) {
   await dbConnect();
-  const rows = await ClientActivity.find({ clientId }).sort({ createdAt: -1 }).limit(100).lean();
+  const period = clampPeriodForRole(opts.period, opts.role);
+  const page = Math.max(1, opts.page ?? 1);
+  const filter = { clientId, ...periodFilter("createdAt", period) };
+  const [total, rows] = await Promise.all([
+    ClientActivity.countDocuments(filter),
+    ClientActivity.find(filter)
+      .sort({ createdAt: -1 })
+      .skip((page - 1) * HISTORY_PAGE_SIZE)
+      .limit(HISTORY_PAGE_SIZE)
+      .lean(),
+  ]);
   const actors = await User.find({
     _id: { $in: rows.map((row) => row.actorId).filter(Boolean) },
   })
     .select("name role")
     .lean();
   const people = new Map(actors.map((a) => [String(a._id), a]));
-  return rows.map((row) => {
-    const actor = people.get(String(row.actorId));
-    return {
-      id: idString(row._id),
-      kind: row.kind,
-      message: row.message,
-      actorName: actor?.name || "Someone",
-      actorRole: normalizeRole(actor?.role),
-      createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : "",
-    };
-  });
+  return {
+    restricted: clampPeriodForRole({ kind: "all" }, opts.role).kind === "month",
+    period: periodKey(period),
+    periodLabel: periodLabel(period),
+    page,
+    total,
+    pageCount: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
+    entries: rows.map((row) => {
+      const actor = people.get(String(row.actorId));
+      return {
+        id: idString(row._id),
+        kind: row.kind,
+        message: row.message,
+        actorName: actor?.name || "Someone",
+        actorRole: normalizeRole(actor?.role),
+        createdAt: row.createdAt ? new Date(row.createdAt).toISOString() : "",
+      };
+    }),
+  };
 }
 
 export async function getPublicProgress(token: string) {

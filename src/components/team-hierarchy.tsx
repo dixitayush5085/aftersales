@@ -5,6 +5,8 @@ import { ChevronDown, Search, Users } from "lucide-react";
 import { CopyLinkButton } from "@/components/copy-link-button";
 import { PromoteButton } from "@/components/promote-button";
 import { ReportsToSelect } from "@/components/reports-to-select";
+import { TrackBadge } from "@/components/track-badge";
+import { TrackScopeSelect } from "@/components/track-scope-select";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { countReports, type OrgChart, type StaffPerson, type TreeNode } from "@/lib/team-tree";
@@ -17,20 +19,17 @@ const EditCtx = createContext<{
   canPromote: boolean;
   actorRole: Role;
   managers: Option[];
-  teamLeads: Option[];
 }>({
   canLink: false,
   canPromote: false,
-  actorRole: "TEAM_MEMBER",
+  actorRole: "ACCOUNT_SPECIALIST",
   managers: [],
-  teamLeads: [],
 });
 
 const roleTone: Record<Role, string> = {
   ADMIN: "bg-poster-vermillion",
   MANAGER: "bg-poster-cobalt",
-  TEAM_LEAD: "bg-poster-chrome",
-  TEAM_MEMBER: "bg-poster-violet",
+  ACCOUNT_SPECIALIST: "bg-poster-violet",
 };
 
 function initials(name: string) {
@@ -74,26 +73,20 @@ export function TeamHierarchy({
     return {
       admins: org.admins.filter((p) => matchesQuery(p, query)),
       branches: org.branches.filter((n) => branchVisible(n, query)),
-      unlinkedLeads: org.unlinkedLeads.filter((n) => branchVisible(n, query)),
-      unlinkedMembers: org.unlinkedMembers.filter((p) => matchesQuery(p, query)),
+      unlinkedSpecialists: org.unlinkedSpecialists.filter((p) => matchesQuery(p, query)),
     };
   }, [org, query]);
 
   const empty =
     visible.admins.length +
       visible.branches.length +
-      visible.unlinkedLeads.length +
-      visible.unlinkedMembers.length ===
+      visible.unlinkedSpecialists.length ===
     0;
 
   const managers = org.branches.map((n) => ({ id: n.id, name: n.name }));
-  const teamLeads = [
-    ...org.branches.flatMap((manager) => manager.reports.map((lead) => ({ id: lead.id, name: lead.name }))),
-    ...org.unlinkedLeads.map((lead) => ({ id: lead.id, name: lead.name })),
-  ];
 
   return (
-    <EditCtx.Provider value={{ canLink, canPromote, actorRole, managers, teamLeads }}>
+    <EditCtx.Provider value={{ canLink, canPromote, actorRole, managers }}>
     <div className="space-y-5">
       <div className="relative max-w-md">
         <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-muted-foreground" />
@@ -145,31 +138,11 @@ export function TeamHierarchy({
             </section>
           ) : null}
 
-          {visible.unlinkedLeads.length > 0 ? (
+          {visible.unlinkedSpecialists.length > 0 ? (
             <section className="space-y-3">
-              <SectionLabel>
-                {org.branches.length > 0 ? "Team leads not linked to a Manager" : "Your team"}
-              </SectionLabel>
-              <div className="space-y-3">
-                {visible.unlinkedLeads.map((node) => (
-                  <Branch
-                    key={node.id}
-                    node={node}
-                    origin={origin}
-                    currentUserId={currentUserId}
-                    query={query}
-                    depth={0}
-                  />
-                ))}
-              </div>
-            </section>
-          ) : null}
-
-          {visible.unlinkedMembers.length > 0 ? (
-            <section className="space-y-3">
-              <SectionLabel>Team members without a team lead</SectionLabel>
+              <SectionLabel>Account Specialists without a Manager</SectionLabel>
               <div className="space-y-2">
-                {visible.unlinkedMembers.map((person) => (
+                {visible.unlinkedSpecialists.map((person) => (
                   <PersonCard
                     key={person.id}
                     person={person}
@@ -236,30 +209,20 @@ function Branch({
             <li key={child.id} className="relative pl-4 sm:pl-5">
               <span className="absolute left-0 top-0 h-full w-px bg-border" />
               <span className="absolute left-0 top-6 h-px w-4 bg-border sm:w-5" />
-              {child.role === "TEAM_LEAD" ? (
-                <Branch
-                  node={child}
-                  origin={origin}
-                  currentUserId={currentUserId}
-                  query={query}
-                  depth={depth + 1}
-                />
-              ) : (
-                <PersonCard
-                  person={child}
-                  origin={origin}
-                  currentUserId={currentUserId}
-                  parentId={child.parentId}
-                  compact
-                />
-              )}
+              <PersonCard
+                person={child}
+                origin={origin}
+                currentUserId={currentUserId}
+                parentId={child.parentId}
+                compact
+              />
             </li>
           ))}
         </ul>
-      ) : node.reports.length === 0 && (node.role === "MANAGER" || node.role === "TEAM_LEAD") ? (
+      ) : node.reports.length === 0 && node.role === "MANAGER" ? (
         <p className="flex items-center gap-2 border-t px-4 py-3 text-sm text-muted-foreground">
           <Users className="h-4 w-4" />
-          {node.role === "MANAGER" ? "No team leads reporting yet" : "No team members reporting yet"}
+          No Account Specialists reporting yet
         </p>
       ) : null}
     </div>
@@ -287,6 +250,7 @@ function PersonCard({
   onToggle?: () => void;
   compact?: boolean;
 }) {
+  const { actorRole } = useContext(EditCtx);
   const you = person.id === currentUserId;
   const url = person.inviteToken ? `${origin}/invite/${person.inviteToken}` : "";
 
@@ -318,6 +282,7 @@ function PersonCard({
               You
             </Badge>
           ) : null}
+          {person.track ? <TrackBadge track={person.track} /> : null}
           <Badge variant={person.isActive ? "success" : "warning"}>
             {person.isActive ? "Active" : "Invited"}
           </Badge>
@@ -333,6 +298,11 @@ function PersonCard({
         ) : null}
       </div>
       <div className="flex flex-wrap items-center justify-end gap-2">
+        {person.role !== "ADMIN" ? (
+          actorRole === "ADMIN" ? (
+            <TrackScopeSelect userId={person.id} value={person.track} />
+          ) : null
+        ) : null}
         <ReportsControl person={person} parentId={parentId} />
         <PromoteControl person={person} currentUserId={currentUserId} />
         {url ? <CopyLinkButton url={url} /> : null}
@@ -342,25 +312,15 @@ function PersonCard({
 }
 
 function ReportsControl({ person, parentId }: { person: StaffPerson; parentId?: string }) {
-  const { canLink, managers, teamLeads } = useContext(EditCtx);
+  const { canLink, managers } = useContext(EditCtx);
   if (!canLink) return null;
-  if (person.role === "TEAM_LEAD") {
+  if (person.role === "ACCOUNT_SPECIALIST") {
     return (
       <ReportsToSelect
         userId={person.id}
         value={parentId || person.managerId || ""}
         options={managers}
         placeholder="Link Manager"
-      />
-    );
-  }
-  if (person.role === "TEAM_MEMBER") {
-    return (
-      <ReportsToSelect
-        userId={person.id}
-        value={person.managerId || parentId || ""}
-        options={teamLeads}
-        placeholder="Link Team Lead"
       />
     );
   }

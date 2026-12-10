@@ -6,13 +6,24 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { TargetProgress } from "@/components/target-progress";
 import { RelativeTime } from "@/components/relative-time";
 import { formatInr } from "@/lib/format";
-import { PLATFORM_LABELS, ROLE_LABELS } from "@/types";
-import { canAssignClients, canSeeRolledBack } from "@/lib/rbac";
+import { PLATFORM_LABELS, ROLE_LABELS, TRACK_LABELS } from "@/types";
+import { TrackBadge } from "@/components/track-badge";
+import { TrackFilter } from "@/components/track-filter";
+import { canAssignClients, canSeeRolledBack, trackScopeFor } from "@/lib/rbac";
 
-export default async function DashboardPage() {
+export default async function DashboardPage({
+  searchParams,
+}: {
+  searchParams: Promise<{ track?: string }>;
+}) {
   const session = await auth();
   if (!session?.user) return null;
-  const data = await getDashboard(session.user);
+  const params = await searchParams;
+  const [data, scope] = await Promise.all([
+    getDashboard(session.user, { track: params.track }),
+    trackScopeFor(session.user),
+  ]);
+  const trackQuery = data.track ? `?track=${data.track}` : "";
   const canInbox = await canAssignClients(session.user.role);
   const canRolled = await canSeeRolledBack(session.user.role);
 
@@ -25,7 +36,7 @@ export default async function DashboardPage() {
     tone: "cobalt" | "vermillion" | "chrome";
   }[] = [
     {
-      href: "/clients",
+      href: `/clients${trackQuery}`,
       title: "Active clients",
       value: data.counts.active,
       icon: Users,
@@ -35,11 +46,11 @@ export default async function DashboardPage() {
     ...(canInbox
       ? [
           {
-            href: "/inbox",
+            href: `/inbox${trackQuery}`,
             title: "Unassigned",
             value: data.counts.unassigned,
             icon: Inbox,
-            hint: "Waiting for a team member",
+            hint: "Waiting for an Account Specialist",
             tone: "vermillion" as const,
           },
         ]
@@ -48,7 +59,7 @@ export default async function DashboardPage() {
 
   if (canRolled) {
     cards.push({
-      href: "/clients",
+      href: `/clients${trackQuery}`,
       title: "Rolled back",
       value: data.counts.rolledBack,
       icon: RotateCcw,
@@ -71,12 +82,45 @@ export default async function DashboardPage() {
           {ROLE_LABELS[session.user.role]} dashboard
         </h1>
       </div>
+      <TrackFilter
+        basePath="/"
+        active={data.track}
+        locked={Boolean(scope)}
+        counts={data.byTrack}
+      />
+      {data.payments ? (
+        <Card>
+          <CardHeader>
+            <CardTitle className="text-base">Payments · {data.target.monthLabel}</CardTitle>
+          </CardHeader>
+          <CardContent className="grid gap-4 sm:grid-cols-3">
+            <div>
+              <p className="text-xs text-muted-foreground">Collected this month</p>
+              <p className="text-2xl font-semibold tabular-nums">{formatInr(data.payments.collected)}</p>
+              {data.payments.gstCollected > 0 ? (
+                <p className="text-xs text-muted-foreground">incl. GST {formatInr(data.payments.gstCollected)}</p>
+              ) : null}
+            </div>
+            <div>
+              <p className="text-xs text-muted-foreground">Pending balance</p>
+              <p className="text-2xl font-semibold tabular-nums">{formatInr(data.payments.pending)}</p>
+              <p className="text-xs text-muted-foreground">
+                {data.payments.pendingClients} {data.payments.pendingClients === 1 ? "client" : "clients"}
+                {data.payments.partialClients > 0 ? ` · ${data.payments.partialClients} partly paid` : ""}
+              </p>
+            </div>
+            <p className="self-end text-xs text-muted-foreground">
+              Months follow IST. Pending is contract total minus recorded payments across clients in this view.
+            </p>
+          </CardContent>
+        </Card>
+      ) : null}
       <TargetProgress
         amount={data.target.amount}
         personal={data.target.personal}
         achieved={data.target.achieved}
         monthLabel={data.target.monthLabel}
-        scopeLabel={data.target.scopeLabel}
+        scopeLabel={`${data.target.scopeLabel} · ${data.track ? TRACK_LABELS[data.track] : "All tracks"}`}
       />
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
@@ -105,7 +149,7 @@ export default async function DashboardPage() {
           <Card>
             <CardHeader className="flex flex-row items-center justify-between">
               <CardTitle className="text-base">Needs assignment</CardTitle>
-              <Link href="/inbox" className="flex items-center gap-1 text-xs font-medium text-primary">
+              <Link href={`/inbox${trackQuery}`} className="flex items-center gap-1 text-xs font-medium text-primary">
                 Open inbox <ArrowRight className="h-3.5 w-3.5" />
               </Link>
             </CardHeader>
@@ -120,7 +164,10 @@ export default async function DashboardPage() {
                     className="flex items-center justify-between rounded-xl border bg-background/70 px-3 py-2.5 transition-colors hover:border-primary/30"
                   >
                     <div>
-                      <p className="text-sm font-medium">{row.title}</p>
+                      <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                        {row.title}
+                        <TrackBadge track={row.track} className="px-2 py-0 text-[10px]" />
+                      </p>
                       <p className="text-xs text-muted-foreground">
                         {row.mobile}
                         {row.createdAt ? (
@@ -183,7 +230,10 @@ export default async function DashboardPage() {
                   className="flex items-center justify-between rounded-xl border bg-background/70 px-3 py-2.5 transition-colors hover:border-primary/30"
                 >
                   <div>
-                    <p className="text-sm font-medium">{row.title}</p>
+                    <p className="flex flex-wrap items-center gap-2 text-sm font-medium">
+                        {row.title}
+                        <TrackBadge track={row.track} className="px-2 py-0 text-[10px]" />
+                      </p>
                     <p className="text-xs text-muted-foreground">{row.mobile}</p>
                   </div>
                   <p className="text-xs text-muted-foreground">

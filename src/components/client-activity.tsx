@@ -12,7 +12,7 @@ import { cn } from "@/lib/utils";
 import { ROLE_LABELS, type ActivityKind } from "@/types";
 import type { listClientActivity } from "@/lib/queries/clients";
 
-type Activity = Awaited<ReturnType<typeof listClientActivity>>;
+type Activity = Awaited<ReturnType<typeof listClientActivity>>["entries"];
 
 const FILTERS: { id: "all" | ActivityKind; label: string }[] = [
   { id: "all", label: "All" },
@@ -34,9 +34,20 @@ const KIND_LABELS: Record<string, string> = {
   health: "Health",
   ads: "Ads",
   profile: "Profile",
+  payment: "Payment",
 };
 
-export function ClientActivity({ clientId, activity }: { clientId: string; activity: Activity }) {
+export function ClientActivity({
+  clientId,
+  activity,
+  restricted = false,
+  periodLabel,
+}: {
+  clientId: string;
+  activity: Activity;
+  restricted?: boolean;
+  periodLabel?: string;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
   const [filter, setFilter] = useState<(typeof FILTERS)[number]["id"]>("all");
@@ -45,7 +56,9 @@ export function ClientActivity({ clientId, activity }: { clientId: string; activ
   return (
     <Card>
       <CardHeader>
-        <CardTitle className="text-sm">Activity</CardTitle>
+        <CardTitle className="text-sm">
+          Activity{restricted ? ` · Current month (IST)${periodLabel ? ` · ${periodLabel}` : ""}` : ""}
+        </CardTitle>
       </CardHeader>
       <CardContent className="space-y-4">
         <form

@@ -7,16 +7,17 @@ import { cn } from "@/lib/utils";
 const TABS = [
   { slug: "overview", label: "Overview" },
   { slug: "sales", label: "Sales" },
+  { slug: "payments", label: "Payments" },
   { slug: "activity", label: "Activity" },
   { slug: "inventory", label: "Inventory" },
 ] as const;
 
-export function ClientTabs({ clientId }: { clientId: string }) {
+export function ClientTabs({ clientId, showPayments }: { clientId: string; showPayments: boolean }) {
   const pathname = usePathname();
 
   return (
     <nav className="flex gap-1 overflow-x-auto border-b">
-      {TABS.map((tab) => {
+      {TABS.filter((tab) => tab.slug !== "payments" || showPayments).map((tab) => {
         const href = `/clients/${clientId}/${tab.slug}`;
         const active = pathname === href || pathname.startsWith(`${href}/`);
         return (

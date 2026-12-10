@@ -33,10 +33,7 @@ export function PromoteButton({
   const router = useRouter();
   if (!target || !canGrantRole(actorRole, target)) return null;
 
-  const copy =
-    target === "TEAM_LEAD"
-      ? `${name} will become a Team Lead. Clients already assigned to them stay with them. They report to the Manager of their current Team Lead when that link exists.`
-      : `${name} will become a Manager and sit under Admin. Team members who reported to them will need a new Team Lead.`;
+  const copy = `${name} will become a Manager and sit under Admin. They will no longer report to their current Manager, and their assigned clients stay with them.`;
 
   return (
     <Dialog open={open} onOpenChange={setOpen}>

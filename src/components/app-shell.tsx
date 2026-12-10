@@ -4,7 +4,7 @@ import type { ReactNode } from "react";
 import { useState } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Inbox, LayoutDashboard, LogOut, Menu, Users, FolderKanban, Search, Shield, X } from "lucide-react";
+import { Boxes, Inbox, LayoutDashboard, LogOut, Menu, Users, FolderKanban, Search, Shield, X } from "lucide-react";
 import { logoutAction } from "@/lib/actions/auth";
 import { BrandMark } from "@/components/brand-mark";
 import { CommandPalette } from "@/components/command-palette";
@@ -21,10 +21,12 @@ const links: {
   { href: "/", label: "Dashboard", icon: LayoutDashboard },
   { href: "/inbox", label: "Unassigned", icon: Inbox, permission: "assignClients" },
   { href: "/clients", label: "Clients", icon: FolderKanban },
+  // Admin only: manageAccess is locked to Admin.
+  { href: "/inventory", label: "Inventory", icon: Boxes, permission: "manageAccess" },
   { href: "/admin/users", label: "Team", icon: Users, permission: "accessTeam" },
   { href: "/admin/access", label: "Access", icon: Shield, permission: "manageAccess" },
   // Named groups remain in the database from the old Super Manager pods.
-  // Reporting now follows Manager → Team Lead, so the Groups screen stays hidden.
+  // Reporting now follows Manager → Account Specialist, so the Groups screen stays hidden.
   // { href: "/admin/groups", label: "Groups", icon: UserPlus, permission: "manageAccess" },
 ];
 
@@ -32,6 +34,7 @@ const titles: Record<string, string> = {
   "/": "Dashboard",
   "/inbox": "Unassigned",
   "/clients": "Clients",
+  "/inventory": "Inventory",
   "/admin/users": "Team",
   "/admin/access": "Access",
   "/admin/groups": "Groups",

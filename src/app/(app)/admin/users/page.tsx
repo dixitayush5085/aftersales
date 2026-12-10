@@ -28,7 +28,7 @@ export default async function UsersPage() {
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Team</h1>
           <p className="text-sm text-muted-foreground">
-            Admin → Manager → Team Lead → Team Member. Copy a password link from anyone’s row.
+            Admin → Manager → Account Specialist. Copy a password link from anyone’s row.
           </p>
         </div>
         {canInvite ? <InviteDialog actorRole={role} staff={staff} /> : null}

@@ -1,5 +1,5 @@
 import mongoose, { Schema, type InferSchemaType, type Model } from "mongoose";
-import { ROLES } from "@/types";
+import { ROLES, TRACKS } from "@/types";
 
 const UserSchema = new Schema(
   {
@@ -8,6 +8,8 @@ const UserSchema = new Schema(
     passwordHash: { type: String, default: null },
     role: { type: String, required: true, enum: ROLES },
     isActive: { type: Boolean, default: false },
+    /** Optional track scope for Managers / Account Specialists. null = all tracks. */
+    track: { type: String, enum: [...TRACKS, null], default: null },
     groupId: { type: Schema.Types.ObjectId, ref: "Group", default: null },
     managerId: { type: Schema.Types.ObjectId, ref: "User", default: null },
     inviteToken: { type: String, default: null, index: true },

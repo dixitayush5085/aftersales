@@ -2,9 +2,9 @@ import { Types } from "mongoose";
 import { auth } from "@/lib/auth";
 import { hasPermission } from "@/lib/access";
 import { dbConnect } from "@/lib/db";
-import { Group } from "@/models/group";
 import { User } from "@/models/user";
-import { normalizeRole, type Role } from "@/types";
+import { normalizeRole, type Role, type Track } from "@/types";
+import { isTrack } from "@/lib/tracks";
 
 export type SessionUser = {
   id: string;
@@ -53,81 +53,77 @@ export async function canManageAccess(role: Role) {
   return hasPermission(role, "manageAccess");
 }
 
-async function leadIdsForManager(managerId: string) {
-  const direct = await User.find({ role: "TEAM_LEAD", managerId }).select("_id").lean();
-  const groups = await Group.find({ smUserId: managerId }).select("_id").lean();
-  const legacy = groups.length
-    ? await User.find({
-        role: "TEAM_LEAD",
-        groupId: { $in: groups.map((g) => g._id) },
-        $or: [{ managerId: null }, { managerId: { $exists: false } }],
-      })
-        .select("_id")
-        .lean()
-    : [];
-  const ids = new Map<string, Types.ObjectId>();
-  for (const row of [...direct, ...legacy]) ids.set(String(row._id), row._id as Types.ObjectId);
-  return [...ids.values()];
-}
-
+/**
+ * Visibility follows a two-step reporting chain:
+ *   ADMIN sees everyone.
+ *   MANAGER sees themself and the Account Specialists whose `managerId` is theirs.
+ *   ACCOUNT_SPECIALIST sees only themself.
+ */
 export async function visibleUserIds(user: SessionUser): Promise<string[] | "all"> {
   if (user.role === "ADMIN") return "all";
 
-  await dbConnect();
-
-  if (user.role === "TEAM_MEMBER") {
+  if (user.role === "ACCOUNT_SPECIALIST") {
     return [user.id];
   }
 
-  if (user.role === "TEAM_LEAD") {
-    const team = await User.find({ role: "TEAM_MEMBER", managerId: user.id }).select("_id").lean();
-    return [user.id, ...team.map((t) => String(t._id))];
-  }
-
-  if (user.role === "MANAGER") {
-    const leadIds = await leadIdsForManager(user.id);
-    const members = await User.find({ role: "TEAM_MEMBER", managerId: { $in: leadIds } })
-      .select("_id")
-      .lean();
-    return [user.id, ...leadIds.map((id) => String(id)), ...members.map((m) => String(m._id))];
-  }
-
-  return [user.id];
-}
-
-/** Team members this user is allowed to assign. Caller must already have assignClients. */
-export async function assignableTeamMemberIds(user: SessionUser): Promise<string[] | "all"> {
   await dbConnect();
-  if (user.role === "ADMIN") return "all";
-
-  if (user.role === "TEAM_LEAD") {
-    const team = await User.find({ role: "TEAM_MEMBER", isActive: true, managerId: user.id })
-      .select("_id")
-      .lean();
-    return team.map((t) => String(t._id));
-  }
-
-  if (user.role === "MANAGER") {
-    const leadIds = await leadIdsForManager(user.id);
-    const team = await User.find({
-      role: "TEAM_MEMBER",
-      isActive: true,
-      managerId: { $in: leadIds },
-    })
-      .select("_id")
-      .lean();
-    return team.map((t) => String(t._id));
-  }
-
-  return [];
+  const team = await User.find({ role: "ACCOUNT_SPECIALIST", managerId: user.id })
+    .select("_id")
+    .lean();
+  return [user.id, ...team.map((t) => String(t._id))];
 }
 
-export async function clientMatchFor(user: SessionUser): Promise<Record<string, unknown>> {
+/** Account Specialists this user is allowed to assign. Caller must already have assignClients. */
+export async function assignableSpecialistIds(user: SessionUser): Promise<string[] | "all"> {
+  if (user.role === "ADMIN") return "all";
+  if (user.role !== "MANAGER") return [];
+
+  await dbConnect();
+  const team = await User.find({ role: "ACCOUNT_SPECIALIST", isActive: true, managerId: user.id })
+    .select("_id")
+    .lean();
+  return team.map((t) => String(t._id));
+}
+
+/**
+ * Track this user is limited to, or null for all tracks. Admin is never limited.
+ * Read from the database so a change by Admin applies without re-login.
+ */
+export async function trackScopeFor(user: SessionUser): Promise<Track | null> {
+  if (user.role === "ADMIN") return null;
+  await dbConnect();
+  const row = await User.findById(user.id).select("track").lean();
+  return isTrack(row?.track) ? row.track : null;
+}
+
+/**
+ * Effective track filter. A user's own scope always wins; otherwise an optional
+ * requested filter (e.g. `?track=amazon_fba`) applies. Returns null for "all tracks".
+ */
+export async function effectiveTrack(
+  user: SessionUser,
+  requested?: string | null,
+): Promise<Track | null> {
+  const scope = await trackScopeFor(user);
+  if (scope) return scope;
+  return isTrack(requested) ? requested : null;
+}
+
+/** Client scope for this user, plus an optional track filter (see `effectiveTrack`). */
+export async function clientMatchFor(
+  user: SessionUser,
+  requestedTrack?: string | null,
+): Promise<Record<string, unknown>> {
+  const [base, track] = await Promise.all([baseClientMatch(user), effectiveTrack(user, requestedTrack)]);
+  return track ? { ...base, track } : base;
+}
+
+async function baseClientMatch(user: SessionUser): Promise<Record<string, unknown>> {
   if (user.role === "ADMIN") {
     return { lifecycleStatus: "active" };
   }
 
-  if (user.role === "TEAM_MEMBER") {
+  if (user.role === "ACCOUNT_SPECIALIST") {
     return {
       lifecycleStatus: "active",
       $or: [

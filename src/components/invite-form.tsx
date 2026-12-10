@@ -17,18 +17,9 @@ type Staff = {
   role: Role;
 };
 
-function reportsToConfig(role: Role, staff: Staff[]) {
-  if (role === "TEAM_MEMBER") {
-    const options = staff.filter((s) => s.role === "TEAM_LEAD");
-    return {
-      show: true,
-      label: "Reports to (Team Lead)",
-      empty: "No team leads yet — invite a Team Lead first",
-      placeholder: "Select a team lead",
-      options,
-    };
-  }
-  if (role === "TEAM_LEAD") {
+function reportsToConfig(role: Role, staff: Staff[], actorRole: Role) {
+  // A Manager inviting an Account Specialist is always their manager, so no picker.
+  if (role === "ACCOUNT_SPECIALIST" && actorRole === "ADMIN") {
     const options = staff.filter((s) => s.role === "MANAGER");
     return {
       show: true,
@@ -59,13 +50,13 @@ export function InviteForm({
   const router = useRouter();
   const allowedRoles = ROLES.filter((r) => canGrantRole(actorRole, r));
   const [role, setRole] = useState<Role>(
-    allowedRoles.includes("TEAM_MEMBER") ? "TEAM_MEMBER" : allowedRoles[0] ?? "TEAM_MEMBER",
+    allowedRoles.includes("ACCOUNT_SPECIALIST") ? "ACCOUNT_SPECIALIST" : allowedRoles[0] ?? "ACCOUNT_SPECIALIST",
   );
   const [reportsTo, setReportsTo] = useState("");
   const [error, setError] = useState("");
   const [pending, setPending] = useState(false);
 
-  const reports = useMemo(() => reportsToConfig(role, staff), [role, staff]);
+  const reports = useMemo(() => reportsToConfig(role, staff, actorRole), [role, staff, actorRole]);
 
   if (allowedRoles.length === 0) {
     return <p className="text-sm text-muted-foreground">You can’t invite someone at your level.</p>;
@@ -157,7 +148,11 @@ export function InviteForm({
         <div className="space-y-1.5">
           <Label>Reports to</Label>
           <p className="flex h-10 items-center text-sm text-muted-foreground">
-            {role === "ADMIN" ? "Top of the hierarchy" : "Admin"}
+            {role === "ADMIN"
+              ? "Top of the hierarchy"
+              : role === "ACCOUNT_SPECIALIST" && actorRole === "MANAGER"
+                ? "You"
+                : "Admin"}
           </p>
         </div>
       )}
