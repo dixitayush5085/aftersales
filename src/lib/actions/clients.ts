@@ -313,6 +313,8 @@ export async function logClientSale(
     amount?: number;
     units: number;
     itemId?: string;
+    /** Rupees per unit, excluding GST, when selling a stock item. */
+    unitPrice?: number;
     sku?: string;
     notes: string;
     proofUrl?: string;
@@ -331,6 +333,7 @@ export async function logClientSale(
       actorId: user.id,
       itemId: data.itemId,
       units: Number(data.units),
+      unitPrice: data.unitPrice,
       amount: data.amount,
       notes,
       proofUrl,

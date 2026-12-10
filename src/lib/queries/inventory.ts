@@ -100,6 +100,7 @@ export async function listSellableItems(_clientId?: string) {
       name: view.name,
       hsn: view.hsn,
       gstRate: view.gstRate,
+      basePrice: view.basePrice,
       basePricePaise: Math.round(view.basePrice * 100),
       remaining: view.remaining,
     };

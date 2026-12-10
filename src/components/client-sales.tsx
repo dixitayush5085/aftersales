@@ -13,6 +13,7 @@ import { ROLE_LABELS } from "@/types";
 import type { listClientSales } from "@/lib/queries/clients";
 import type { SellableItem } from "@/lib/queries/inventory";
 import { linePricing } from "@/lib/inventory-math";
+import { toPaise } from "@/lib/payments-math";
 
 type Sales = Awaited<ReturnType<typeof listClientSales>>;
 
@@ -30,14 +31,18 @@ export function ClientSales({
   const [saleKey, setSaleKey] = useState(0);
   const [itemId, setItemId] = useState("");
   const [units, setUnits] = useState("");
-  // null = follow the SKU price; a string = the seller overrode it (discount etc.).
-  const [amountOverride, setAmountOverride] = useState<string | null>(null);
+  /** Empty means "use the item's base price". A string is a typed override. */
+  const [priceText, setPriceText] = useState("");
 
   const item = items.find((entry) => entry.id === itemId) ?? null;
+  const priceValue = priceText !== "" ? priceText : item ? String(item.basePrice) : "";
   const qty = Number(units);
-  const line = item && Number.isInteger(qty) && qty > 0 ? linePricing(item.basePricePaise, item.gstRate, qty) : null;
-  const overStock = Boolean(item && line && qty > item.remaining);
-  const amountValue = amountOverride ?? (line ? String(line.total) : "");
+  const unitRupees = Number(priceValue);
+  const line =
+    item && Number.isFinite(unitRupees) && unitRupees >= 0 && Number.isInteger(qty) && qty > 0
+      ? linePricing(toPaise(unitRupees), item.gstRate, qty)
+      : null;
+  const overStock = Boolean(item && qty > item.remaining);
 
   return (
     <div className="grid gap-4 lg:grid-cols-[minmax(0,360px)_1fr]">
@@ -67,17 +72,17 @@ export function ClientSales({
                     proofUrl = body.url;
                   }
                   await logClientSale(clientId, {
-                    amount: Number(amountValue || 0) || undefined,
+                    amount: item && line ? line.total : Number(priceValue || 0) || undefined,
                     units: Number(units || 0),
                     itemId: itemId || undefined,
-                    sku: String(formData.get("sku") ?? ""),
+                    unitPrice: item && priceValue !== "" ? Number(priceValue) : undefined,
                     notes: String(formData.get("notes") ?? ""),
                     proofUrl,
                   });
                   setSaleKey((key) => key + 1);
                   setItemId("");
                   setUnits("");
-                  setAmountOverride(null);
+                  setPriceText("");
                   router.refresh();
                   toast.success("Sale logged");
                 } catch (error) {
@@ -86,58 +91,55 @@ export function ClientSales({
               });
             }}
           >
-            {items.length > 0 ? (
-              <div className="space-y-1">
-                <Label>Item</Label>
-                <select
-                  value={itemId}
-                  onChange={(e) => {
-                    setItemId(e.target.value);
-                    setAmountOverride(null);
-                  }}
-                  className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
-                >
-                  <option value="">No item</option>
-                  {items.map((entry) => (
-                    <option key={entry.id} value={entry.id}>
-                      {entry.sku} · {entry.name} · {entry.remaining} in stock
-                    </option>
-                  ))}
-                </select>
-              </div>
-            ) : null}
+            <div className="space-y-1">
+              <Label>Item</Label>
+              <select
+                value={itemId}
+                onChange={(e) => setItemId(e.target.value)}
+                className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+              >
+                <option value="">No SKU / General sale</option>
+                {items.map((entry) => (
+                  <option key={entry.id} value={entry.id}>
+                    {entry.sku} · {entry.name} · {formatInr(entry.basePrice)} · {entry.remaining} in stock
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="grid grid-cols-2 gap-2">
-              <Input
-                type="number"
-                min={0}
-                step="0.01"
-                placeholder="Sale ₹"
-                required
-                value={amountValue}
-                onChange={(e) => setAmountOverride(e.target.value)}
-              />
-              <Input
-                type="number"
-                min={item ? 1 : 0}
-                max={item ? item.remaining : undefined}
-                step={1}
-                placeholder="Units"
-                required={Boolean(item)}
-                value={units}
-                onChange={(e) => {
-                  setUnits(e.target.value);
-                  setAmountOverride(null);
-                }}
-              />
+              <div className="space-y-1">
+                <Label>{item ? "Unit price (₹, excl. GST)" : "Sale amount (₹)"}</Label>
+                <Input
+                  type="number"
+                  min={0}
+                  step="0.01"
+                  placeholder={item ? "Unit price" : "Sale amount"}
+                  required
+                  value={priceValue}
+                  onChange={(e) => setPriceText(e.target.value)}
+                />
+              </div>
+              <div className="space-y-1">
+                <Label>Units</Label>
+                <Input
+                  type="number"
+                  min={item ? 1 : 0}
+                  max={item ? item.remaining : undefined}
+                  step={1}
+                  placeholder="Units"
+                  required={Boolean(item)}
+                  value={units}
+                  onChange={(e) => setUnits(e.target.value)}
+                />
+              </div>
             </div>
             {item && line ? (
               <p className={overStock ? "text-xs text-destructive" : "text-xs text-muted-foreground"}>
                 {overStock
                   ? `Only ${item.remaining} in stock`
-                  : `${formatInr(line.base)} + GST ${item.gstRate}% ${formatInr(line.gst)} = ${formatInr(line.total)}. Edit the amount to apply a discount. ${item.remaining - qty} left after this sale.`}
+                  : `${formatInr(line.base)} + GST ${item.gstRate}% ${formatInr(line.gst)} = ${formatInr(line.total)}. Clear the price to use ${formatInr(item.basePrice)} again. ${item.remaining - qty} left after this sale.`}
               </p>
             ) : null}
-            {!item ? <Input name="sku" placeholder="SKU or item reference (optional)" /> : null}
             <Input name="notes" placeholder="Optional note" />
             <div className="space-y-1">
               <Label>Payment proof</Label>

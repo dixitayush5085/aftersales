@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { linePricing } from "@/lib/inventory-math";
-import { round2 } from "@/lib/payments-math";
+import { round2, toPaise } from "@/lib/payments-math";
 import { InventoryItem, SaleLog, StockMovement } from "@/models/ops";
 
 /**
@@ -12,6 +12,8 @@ export async function recordCompanyStockSale(input: {
   actorId: string;
   itemId: string;
   units: number;
+  /** Rupees per unit, excluding GST. Omit to use the catalog base price. */
+  unitPrice?: number;
   amount?: number;
   notes: string;
   proofUrl: string;
@@ -40,7 +42,13 @@ export async function recordCompanyStockSale(input: {
     throw new Error(`Only ${current.remaining} in stock for ${current.sku ?? "this item"}`);
   }
 
-  const pricing = linePricing(item.basePricePaise, item.gstRate, units);
+  let unitBasePaise = item.basePricePaise;
+  if (input.unitPrice != null && String(input.unitPrice) !== "") {
+    const price = Number(input.unitPrice);
+    if (!Number.isFinite(price) || price < 0) throw new Error("Enter a unit price");
+    unitBasePaise = toPaise(price);
+  }
+  const pricing = linePricing(unitBasePaise, item.gstRate, units);
   const amount = input.amount && input.amount > 0 ? round2(input.amount) : pricing.total;
   if (amount <= 0) throw new Error("Sale amount is required");
 
@@ -54,7 +62,7 @@ export async function recordCompanyStockSale(input: {
       itemId: item._id,
       source: "admin_stock",
       sku: item.sku ?? "",
-      unitBasePricePaise: item.basePricePaise,
+      unitBasePricePaise: unitBasePaise,
       gstRate: item.gstRate,
       notes: input.notes,
       proofUrl: input.proofUrl,
