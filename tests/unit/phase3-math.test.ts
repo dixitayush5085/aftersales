@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { test } from "node:test";
+import { commitDraftNumber, draftNumber, isZeroDraft } from "../../src/lib/form-ux";
 import { lineDiscountPaise, linePricing, lockedCatalogUnitPaise } from "../../src/lib/inventory-math";
 import { summarizePayments } from "../../src/lib/payments-math";
 import { computeInvoice } from "../../src/lib/invoice-math";
@@ -39,6 +40,47 @@ test("sale form locks SKU unit price for specialists and keeps discount entry", 
   assert.match(src, /unitPrice: row\.item\.basePrice/);
   assert.match(src, /discountMode/);
   assert.match(src, /lineDiscountPaise/);
+  assert.match(src, /discountText: ""/);
+  assert.match(src, /locked for Account Specialists/);
+  assert.match(src, /Note \(optional\)/);
+});
+
+test("numeric drafts stay empty until blur and treat blank as zero", () => {
+  assert.equal(draftNumber(""), 0);
+  assert.equal(draftNumber("  "), 0);
+  assert.equal(draftNumber("10"), 10);
+  assert.equal(commitDraftNumber(""), "0");
+  assert.equal(commitDraftNumber("12.5"), "12.5");
+  assert.equal(isZeroDraft("0"), true);
+  assert.equal(isZeroDraft(""), false);
+  const draft = readFileSync("src/components/draft-number-input.tsx", "utf8");
+  assert.match(draft, /selectZeroDraft/);
+  assert.match(draft, /onMouseUp/);
+});
+
+test("sale, payment, invoice, billing, and stock forms keep visible labels", () => {
+  const sales = readFileSync("src/components/client-sales.tsx", "utf8");
+  const payments = readFileSync("src/components/client-payments.tsx", "utf8");
+  const invoice = readFileSync("src/components/invoice-dialog.tsx", "utf8");
+  const billing = readFileSync("src/components/billing-form.tsx", "utf8");
+  const stock = readFileSync("src/components/admin-stock-controls.tsx", "utf8");
+  const booked = readFileSync("src/components/stock-item-dialog.tsx", "utf8");
+  const adjust = readFileSync("src/components/stock-item-actions.tsx", "utf8");
+  assert.match(sales, /<Label>Discount<\/Label>/);
+  assert.match(sales, /<Label htmlFor=\{`discount-unit-\$\{row\.line\.key\}`\}>Unit<\/Label>/);
+  assert.match(payments, /Note \(optional\)/);
+  assert.match(payments, /GST rate \(%\)/);
+  assert.match(invoice, /Qty \(units\)/);
+  assert.match(invoice, /Rate \(₹ excl\. GST\)/);
+  assert.match(invoice, /Discount \(₹\)/);
+  assert.match(invoice, /discount: ""/);
+  assert.match(billing, /htmlFor=\{`billing-\$\{String\(key\)\}`\}/);
+  assert.match(stock, /Notes \(optional\)/);
+  assert.match(stock, /Quantity \(units\)/);
+  assert.match(booked, /Notes \(optional\)/);
+  assert.match(adjust, /Units to add or remove/);
+  assert.match(adjust, /Reason/);
+  assert.doesNotMatch(adjust, /window\.prompt/);
 });
 
 test("command palette hint adapts to macOS and other platforms", () => {

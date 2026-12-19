@@ -14,6 +14,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { formatDate, formatInr } from "@/lib/format";
 import { cn } from "@/lib/utils";
@@ -281,11 +282,14 @@ export default async function InventoryPage({
             </Link>
           ))}
         </div>
-        <form action="/inventory" className="flex gap-2">
+        <form action="/inventory" className="flex items-end gap-2">
           {filters.track ? <input type="hidden" name="track" value={filters.track} /> : null}
           {filters.status !== "active" ? <input type="hidden" name="status" value={filters.status} /> : null}
           {filters.aging ? <input type="hidden" name="aging" value={filters.aging} /> : null}
-          <Input name="q" defaultValue={filters.q} placeholder="SKU, name, HSN or client" className="w-64" />
+          <div className="space-y-1">
+            <Label htmlFor="inventory-search">Search stock</Label>
+            <Input id="inventory-search" name="q" defaultValue={filters.q} placeholder="SKU, name, HSN or client" className="w-64" />
+          </div>
           <Button type="submit" variant="outline">
             Search
           </Button>

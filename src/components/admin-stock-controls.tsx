@@ -10,12 +10,12 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatInr } from "@/lib/format";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { linePricing } from "@/lib/inventory-math";
 import { istDateKey } from "@/lib/ist-date";
 import { toPaise } from "@/lib/payments-math";
 import { GST_RATE_OPTIONS, TRACKS, TRACK_LABELS } from "@/types";
 
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 
 export function AdminStockControls() {
   return <AddAdminStockDialog />;
@@ -82,11 +82,11 @@ function AddAdminStockDialog() {
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label>HSN code</Label>
-              <Input name="hsn" inputMode="numeric" placeholder="e.g. 6109" />
+              <Input name="hsn" inputMode="numeric" placeholder="6109" />
             </div>
             <div className="space-y-1">
               <Label>GST rate %</Label>
-              <select value={rate} onChange={(e) => setRate(e.target.value)} className={selectClass}>
+              <select value={rate} onChange={(e) => setRate(e.target.value)} className={nativeSelectClass} style={nativeSelectStyle}>
                 {GST_RATE_OPTIONS.map((r) => (
                   <option key={r} value={r}>
                     {r}%
@@ -101,8 +101,8 @@ function AddAdminStockDialog() {
               <Input type="number" min={0} step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} required />
             </div>
             <div className="space-y-1">
-              <Label>Quantity</Label>
-              <Input type="number" min={1} step={1} value={qty} onChange={(e) => setQty(e.target.value)} required />
+              <Label>Quantity (units)</Label>
+              <Input type="number" min={1} step={1} placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} required />
             </div>
           </div>
           {line ? (
@@ -117,7 +117,7 @@ function AddAdminStockDialog() {
             </div>
             <div className="space-y-1">
               <Label>Track</Label>
-              <select name="track" defaultValue="all_platforms" className={selectClass}>
+              <select name="track" defaultValue="all_platforms" className={nativeSelectClass} style={nativeSelectStyle}>
                 {TRACKS.map((t) => (
                   <option key={t} value={t}>
                     {TRACK_LABELS[t]}
@@ -128,9 +128,12 @@ function AddAdminStockDialog() {
           </div>
           <div className="space-y-1">
             <Label>Purchase cost / unit (₹, admin only)</Label>
-            <Input name="purchaseCost" type="number" min={0} step="0.01" placeholder="Optional" />
+            <Input name="purchaseCost" type="number" min={0} step="0.01" placeholder="0.00" />
           </div>
-          <Input name="notes" placeholder="Notes (optional)" />
+          <div className="space-y-1">
+            <Label htmlFor="admin-stock-notes">Notes (optional)</Label>
+            <Input id="admin-stock-notes" name="notes" placeholder="Supplier invoice or lot note" />
+          </div>
           <Button type="submit" className="w-full" disabled={pending}>
             {pending ? "Saving…" : "Add to company stock"}
           </Button>

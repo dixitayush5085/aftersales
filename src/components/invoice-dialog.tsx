@@ -11,7 +11,9 @@ import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } f
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
+import { DraftNumberInput } from "@/components/draft-number-input";
 import { GST_STATES, gstinError, gstinState, normalizeGstin } from "@/lib/gst-states";
+import { draftNumber, nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { computeInvoice } from "@/lib/invoice-math";
 
 import { GST_RATE_OPTIONS } from "@/types";
@@ -55,7 +57,6 @@ export type InvoiceSale = {
 
 type Line = { id: string; description: string; sacCode: string; quantity: string; rate: string; discount: string };
 
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 const money2 = (n: number) => (Math.round(n * 100) / 100).toString();
 const newLine = (partial: Partial<Line> = {}): Line => ({
   id: crypto.randomUUID(),
@@ -63,7 +64,7 @@ const newLine = (partial: Partial<Line> = {}): Line => ({
   sacCode: "",
   quantity: "1",
   rate: "",
-  discount: "0",
+  discount: "",
   ...partial,
 });
 
@@ -103,7 +104,7 @@ export function InvoiceDialog({
             sacCode: line.sacCode || ctx.defaultSac,
             quantity: String(line.quantity || 1),
             rate: money2(line.rate),
-            discount: money2(line.discount || 0),
+            discount: line.discount ? money2(line.discount) : "",
           }),
         )
       : [
@@ -112,7 +113,7 @@ export function InvoiceDialog({
             sacCode: ctx.defaultSac,
             quantity: "1",
             rate: taxable > 0 ? money2(taxable) : "",
-            discount: "0",
+            discount: "",
           }),
         ];
     return { gstRate, lines };
@@ -153,9 +154,9 @@ export function InvoiceDialog({
         items: lines.map((l) => ({
           description: l.description,
           sacCode: l.sacCode,
-          quantity: Number(l.quantity) || 0,
-          rate: Number(l.rate) || 0,
-          discount: Number(l.discount) || 0,
+          quantity: draftNumber(l.quantity),
+          rate: draftNumber(l.rate),
+          discount: draftNumber(l.discount),
         })),
         gstRate: Number(gstRate),
         isInterState,
@@ -172,7 +173,7 @@ export function InvoiceDialog({
     if (!/^\d{4,8}$/.test(line.sacCode.trim())) issues.push("SAC / HSN");
     if (!(Number(line.quantity) > 0)) issues.push("quantity");
     if (!(Number(line.rate) >= 0) || line.rate === "") issues.push("rate");
-    const discount = Number(line.discount) || 0;
+    const discount = draftNumber(line.discount);
     if (discount < 0 || discount > Number(line.rate) * Number(line.quantity) + 0.001) issues.push("discount");
     return issues.length ? `Line ${index + 1}: enter ${issues.join(", ")}` : null;
   });
@@ -208,7 +209,7 @@ export function InvoiceDialog({
             sacCode: l.sacCode,
             quantity: Number(l.quantity),
             rate: Number(l.rate),
-            discount: Number(l.discount) || 0,
+            discount: draftNumber(l.discount),
           })),
           notes,
         });
@@ -297,7 +298,7 @@ export function InvoiceDialog({
             </div>
             <div className="space-y-1">
               <Label>Place of supply</Label>
-              <select value={pos} onChange={(e) => setPos(e.target.value)} className={selectClass}>
+              <select value={pos} onChange={(e) => setPos(e.target.value)} className={nativeSelectClass} style={nativeSelectStyle}>
                 <option value="">Select place of supply</option>
                 {GST_STATES.map((s) => (
                   <option key={s.code} value={s.code}>
@@ -326,14 +327,37 @@ export function InvoiceDialog({
                 <Plus className="h-4 w-4" /> Add line
               </Button>
             </div>
+            <div className="hidden gap-2 px-3 text-xs font-medium text-muted-foreground sm:grid sm:grid-cols-[minmax(0,1.5fr)_7.5rem_6.5rem_8.5rem_7.5rem_2.75rem]">
+              <span>Description</span>
+              <span>HSN / SAC</span>
+              <span>Qty (units)</span>
+              <span>Rate (₹ excl. GST)</span>
+              <span>Discount (₹)</span>
+              <span className="sr-only">Remove</span>
+            </div>
             {lines.map((l, i) => (
               <div key={l.id} className="space-y-1">
-                <div className="grid gap-2 rounded-xl border bg-background/70 p-3 sm:grid-cols-[1fr_90px_70px_110px_90px_auto]">
-                  <Input aria-label="Description" placeholder="Service description" value={l.description} onChange={(e) => setLine(l.id, { description: e.target.value })} />
-                  <Input aria-label="HSN or SAC" placeholder="HSN / SAC" value={l.sacCode} onChange={(e) => setLine(l.id, { sacCode: e.target.value })} />
-                  <Input aria-label="Quantity" type="number" min="0" step="any" value={l.quantity} onChange={(e) => setLine(l.id, { quantity: e.target.value })} />
-                  <Input aria-label="Rate (excl. GST)" type="number" min="0" step="0.01" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.id, { rate: e.target.value })} />
-                  <Input aria-label="Discount" type="number" min="0" step="0.01" placeholder="Discount" value={l.discount} onChange={(e) => setLine(l.id, { discount: e.target.value })} />
+                <div className="grid gap-2 rounded-xl border bg-background/70 p-3 sm:grid-cols-[minmax(0,1.5fr)_7.5rem_6.5rem_8.5rem_7.5rem_2.75rem]">
+                  <div className="space-y-1">
+                    <Label className="sm:sr-only">Description</Label>
+                    <Input aria-label="Description" placeholder="Service description" value={l.description} onChange={(e) => setLine(l.id, { description: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="sm:sr-only">HSN / SAC</Label>
+                    <Input aria-label="HSN or SAC" placeholder="HSN / SAC" value={l.sacCode} onChange={(e) => setLine(l.id, { sacCode: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="sm:sr-only">Qty (units)</Label>
+                    <Input aria-label="Quantity in units" type="number" min="0" step="any" placeholder="1" value={l.quantity} onChange={(e) => setLine(l.id, { quantity: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="sm:sr-only">Rate (₹ excl. GST)</Label>
+                    <Input aria-label="Rate in rupees excluding GST" type="number" min="0" step="0.01" placeholder="0.00" value={l.rate} onChange={(e) => setLine(l.id, { rate: e.target.value })} />
+                  </div>
+                  <div className="space-y-1">
+                    <Label className="sm:sr-only">Discount (₹)</Label>
+                    <DraftNumberInput aria-label="Discount in rupees" min={0} step="0.01" value={l.discount} onValueChange={(discount) => setLine(l.id, { discount })} />
+                  </div>
                   <Button
                     type="button"
                     size="sm"
@@ -348,13 +372,13 @@ export function InvoiceDialog({
                 {attempted && lineProblems[i] ? <p className="text-xs text-destructive">{lineProblems[i]}</p> : null}
               </div>
             ))}
-            <p className="text-xs text-muted-foreground">Rate is per unit, excluding GST. Columns: service description, HSN / SAC, qty, rate, discount.</p>
+            <p className="text-xs text-muted-foreground">Rate is per unit, excluding GST. Leave discount blank for ₹0.</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
             <div className="space-y-1">
               <Label>GST rate</Label>
-              <select value={gstRate} onChange={(e) => setGstRate(e.target.value)} className={selectClass}>
+              <select value={gstRate} onChange={(e) => setGstRate(e.target.value)} className={nativeSelectClass} style={nativeSelectStyle}>
                 {GST_RATE_OPTIONS.map((r) => (
                   <option key={r} value={r}>
                     {r}%

@@ -11,6 +11,7 @@ import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatDate, formatInr } from "@/lib/format";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { istDateKey } from "@/lib/ist-date";
 import {
   GST_RATE_OPTIONS,
@@ -26,7 +27,6 @@ import Link from "next/link";
 
 type Data = Awaited<ReturnType<typeof listClientPayments>>;
 
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 
 export function ClientPayments({
   clientId,
@@ -239,7 +239,7 @@ export function ClientPayments({
                 </div>
                 <div className="space-y-1">
                   <Label>Mode</Label>
-                  <select name="mode" defaultValue="upi" className={selectClass}>
+                  <select name="mode" defaultValue="upi" className={nativeSelectClass} style={nativeSelectStyle}>
                     {PAYMENT_MODES.map((mode) => (
                       <option key={mode} value={mode}>
                         {PAYMENT_MODE_LABELS[mode]}
@@ -254,19 +254,21 @@ export function ClientPayments({
                   <select
                     value={treatment}
                     onChange={(e) => setTreatment(e.target.value as GstTreatment)}
-                    className={selectClass}
+                    className={nativeSelectClass}
+                    style={nativeSelectStyle}
                   >
                     <option value="none">No GST</option>
                     <option value="included">GST included</option>
                   </select>
                 </div>
                 <div className="space-y-1">
-                  <Label>Rate</Label>
+                  <Label>GST rate (%)</Label>
                   <select
                     value={rate}
                     disabled={treatment !== "included"}
                     onChange={(e) => setRate(e.target.value)}
-                    className={selectClass}
+                    className={nativeSelectClass}
+                    style={nativeSelectStyle}
                   >
                     {[...new Set([...GST_RATE_OPTIONS, ...(defaultRate != null ? [defaultRate] : [])])]
                       .filter((r) => r > 0)
@@ -288,7 +290,10 @@ export function ClientPayments({
                 <Label>Transaction ID</Label>
                 <Input name="reference" placeholder="UPI, bank, cheque, or cash receipt ID" />
               </div>
-              <Input name="notes" placeholder="Note, e.g. installment 2 of 3" />
+              <div className="space-y-1">
+                <Label htmlFor="payment-note">Note (optional)</Label>
+                <Input id="payment-note" name="notes" placeholder="Installment 2 of 3" />
+              </div>
               <div className="space-y-1">
                 <Label>Payment proof</Label>
                 <Input name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required />

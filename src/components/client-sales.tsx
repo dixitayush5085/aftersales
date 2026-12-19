@@ -13,7 +13,9 @@ import { formatDate, formatInr } from "@/lib/format";
 import { ROLE_LABELS } from "@/types";
 import type { listClientSales } from "@/lib/queries/clients";
 import type { SellableItem } from "@/lib/queries/inventory";
+import { DraftNumberInput } from "@/components/draft-number-input";
 import { lineDiscountPaise, linePricing } from "@/lib/inventory-math";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { fromPaise, toPaise } from "@/lib/payments-math";
 import type { Role } from "@/types";
 import { SideDrawer } from "@/components/side-drawer";
@@ -38,11 +40,10 @@ const blank = (): Draft => ({
   itemId: "",
   units: "",
   priceText: "",
-  discountText: "0",
+  discountText: "",
   discountMode: "amount",
   gstOn: true,
 });
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 
 export function ClientSales({
   clientId,
@@ -182,7 +183,8 @@ export function ClientSales({
                       const nextItem = items.find((entry) => entry.id === nextId);
                       patch(row.line.key, { itemId: nextId, priceText: nextItem ? String(nextItem.basePrice) : "" });
                     }}
-                    className={selectClass}
+                    className={nativeSelectClass}
+                    style={nativeSelectStyle}
                   >
                     <option value="">No SKU / General sale</option>
                     {items.map((entry) => (
@@ -196,6 +198,7 @@ export function ClientSales({
                 {row.item ? (
                   <p className="text-xs text-muted-foreground">
                     Catalog base price {formatInr(row.item.basePrice)} excl. GST. Discounts apply to this sale only.
+                    {role === "ACCOUNT_SPECIALIST" ? " This rate is locked for Account Specialists." : " A typed rate is ignored; the catalog price is used."}
                   </p>
                 ) : null}
                 <div className="grid grid-cols-2 gap-2">
@@ -223,26 +226,31 @@ export function ClientSales({
                       max={row.item ? row.item.remaining : undefined}
                       step={1}
                       required={Boolean(row.item)}
+                      placeholder={row.item ? "1" : "Optional"}
                       value={row.line.units}
                       onChange={(e) => patch(row.line.key, { units: e.target.value })}
                     />
                   </div>
                 </div>
-                <div className="space-y-1">
-                  <Label>Discount</Label>
-                  <div className="grid grid-cols-[1fr_88px] gap-2">
-                    <Input
-                      type="number"
+                <div className="grid grid-cols-[minmax(0,1fr)_6.5rem] gap-2">
+                  <div className="space-y-1">
+                    <Label>Discount</Label>
+                    <DraftNumberInput
                       min={0}
                       step="0.01"
+                      aria-label="Discount amount"
                       value={row.line.discountText}
-                      onChange={(e) => patch(row.line.key, { discountText: e.target.value })}
+                      onValueChange={(discountText) => patch(row.line.key, { discountText })}
                     />
+                  </div>
+                  <div className="space-y-1">
+                    <Label htmlFor={`discount-unit-${row.line.key}`}>Unit</Label>
                     <select
-                      aria-label="Discount type"
+                      id={`discount-unit-${row.line.key}`}
                       value={row.line.discountMode}
                       onChange={(e) => patch(row.line.key, { discountMode: e.target.value === "percent" ? "percent" : "amount" })}
-                      className={selectClass}
+                      className={nativeSelectClass}
+                      style={nativeSelectStyle}
                     >
                       <option value="amount">₹</option>
                       <option value="percent">%</option>
@@ -271,7 +279,10 @@ export function ClientSales({
               Add more
             </Button>
             <p className="text-sm font-medium tabular-nums">Sale total {formatInr(overall)}</p>
-            <Input name="notes" placeholder="Optional note" />
+            <div className="space-y-1">
+              <Label htmlFor="sale-note">Note (optional)</Label>
+              <Input id="sale-note" name="notes" placeholder="Installment, SKU batch, or other context" />
+            </div>
             <div className="space-y-1">
               <Label>Payment proof</Label>
               <Input name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required />

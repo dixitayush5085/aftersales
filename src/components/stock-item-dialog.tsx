@@ -10,13 +10,13 @@ import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from 
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { formatInr } from "@/lib/format";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { linePricing } from "@/lib/inventory-math";
 import { istDateKey } from "@/lib/ist-date";
 import { toPaise } from "@/lib/payments-math";
 import { GST_RATE_OPTIONS, TRACKS, TRACK_LABELS, type Track } from "@/types";
 import type { InventoryItemView } from "@/lib/queries/inventory";
 
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 
 /** Admin dialog: add a new SKU (stock-in) or edit an existing one. */
 export function StockItemDialog({
@@ -99,11 +99,11 @@ export function StockItemDialog({
           <div className="grid grid-cols-2 gap-2">
             <div className="space-y-1">
               <Label>HSN code</Label>
-              <Input name="hsn" defaultValue={item?.hsn} inputMode="numeric" placeholder="e.g. 6109" />
+              <Input name="hsn" defaultValue={item?.hsn} inputMode="numeric" placeholder="6109" />
             </div>
             <div className="space-y-1">
               <Label>GST rate %</Label>
-              <select value={rate} onChange={(e) => setRate(e.target.value)} className={selectClass}>
+              <select value={rate} onChange={(e) => setRate(e.target.value)} className={nativeSelectClass} style={nativeSelectStyle}>
                 {[...new Set([...GST_RATE_OPTIONS, Number(rate)])]
                   .filter((r) => Number.isFinite(r))
                   .sort((a, b) => a - b)
@@ -129,8 +129,8 @@ export function StockItemDialog({
             </div>
             {!item ? (
               <div className="space-y-1">
-                <Label>Quantity</Label>
-                <Input type="number" min={1} step={1} value={qty} onChange={(e) => setQty(e.target.value)} required />
+                <Label>Quantity (units)</Label>
+                <Input type="number" min={1} step={1} placeholder="1" value={qty} onChange={(e) => setQty(e.target.value)} required />
               </div>
             ) : null}
           </div>
@@ -149,7 +149,7 @@ export function StockItemDialog({
             ) : null}
             <div className="space-y-1">
               <Label>Track</Label>
-              <select name="track" defaultValue={item?.track ?? defaultTrack} className={selectClass}>
+              <select name="track" defaultValue={item?.track ?? defaultTrack} className={nativeSelectClass} style={nativeSelectStyle}>
                 {TRACKS.map((t) => (
                   <option key={t} value={t}>
                     {TRACK_LABELS[t]}
@@ -158,7 +158,10 @@ export function StockItemDialog({
               </select>
             </div>
           </div>
-          <Input name="notes" defaultValue={item?.notes} placeholder="Notes (optional)" />
+          <div className="space-y-1">
+            <Label htmlFor="stock-item-notes">Notes (optional)</Label>
+            <Input id="stock-item-notes" name="notes" defaultValue={item?.notes} placeholder="Supplier invoice or lot note" />
+          </div>
           {item ? (
             <p className="text-xs text-muted-foreground">Price and GST changes apply to future sales only.</p>
           ) : null}

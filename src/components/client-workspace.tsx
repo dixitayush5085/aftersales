@@ -16,6 +16,7 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { formatDate, formatInr, gstLabel } from "@/lib/format";
@@ -134,7 +135,8 @@ export function ClientOverview({ data }: { data: Workspace }) {
                 <select
                   name="gstStatus"
                   defaultValue={client.gstStatus}
-                  className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                  className={nativeSelectClass}
+                  style={nativeSelectStyle}
                 >
                   {GST_STATUSES.map((status) => (
                     <option key={status} value={status}>
@@ -162,7 +164,8 @@ export function ClientOverview({ data }: { data: Workspace }) {
                 <select
                   name="planType"
                   defaultValue={client.track}
-                  className="flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm"
+                  className={nativeSelectClass}
+                  style={nativeSelectStyle}
                 >
                   {PLAN_OPTIONS.map((opt) => (
                     <option key={opt.value} value={opt.value}>
@@ -250,19 +253,23 @@ export function ClientOverview({ data }: { data: Workspace }) {
                 pending={pending}
                 start={refresh}
               />
-              <Textarea
-                defaultValue={p.catalogNotes}
-                placeholder="Catalog / SEO notes"
-                rows={2}
-                onBlur={(e) => {
-                  const notes = e.target.value;
-                  if (notes === p.catalogNotes) return;
-                  refresh(async () => {
-                    await saveCatalogNotes(p.id, notes);
-                    toast.success("Catalog notes saved");
-                  });
-                }}
-              />
+              <div className="space-y-1">
+                <Label htmlFor={`catalog-notes-${p.id}`}>Catalog / SEO notes</Label>
+                <Textarea
+                  id={`catalog-notes-${p.id}`}
+                  defaultValue={p.catalogNotes}
+                  placeholder="Listing title, keywords, or catalog issues"
+                  rows={2}
+                  onBlur={(e) => {
+                    const notes = e.target.value;
+                    if (notes === p.catalogNotes) return;
+                    refresh(async () => {
+                      await saveCatalogNotes(p.id, notes);
+                      toast.success("Catalog notes saved");
+                    });
+                  }}
+                />
+              </div>
               <ProgressRail steps={p.milestones} />
               {p.milestones.map((m) => (
                 <div key={m.id} className="rounded-xl border bg-background/70 p-3">
@@ -340,9 +347,19 @@ function CredentialForm({
         });
       }}
     >
-      <p className="text-xs font-medium text-muted-foreground">Seller login</p>
-      <Input name="sellerLogin" defaultValue={sellerLogin} placeholder="Seller ID / email" />
-      <Input name="password" type="password" placeholder={credentialHint ? `Replace ${credentialHint}` : "Password"} />
+      <div className="space-y-1">
+        <Label htmlFor={`seller-login-${accountId}`}>Seller login</Label>
+        <Input id={`seller-login-${accountId}`} name="sellerLogin" defaultValue={sellerLogin} placeholder="Seller ID / email" />
+      </div>
+      <div className="space-y-1">
+        <Label htmlFor={`seller-password-${accountId}`}>Password</Label>
+        <Input
+          id={`seller-password-${accountId}`}
+          name="password"
+          type="password"
+          placeholder={credentialHint ? `Replace ${credentialHint}` : "Password"}
+        />
+      </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button type="submit" size="sm" variant="secondary" disabled={pending}>
           Save login

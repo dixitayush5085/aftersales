@@ -1,16 +1,15 @@
 "use client";
 
-import { useState, useTransition } from "react";
+import { useState, useTransition, type ChangeEvent } from "react";
 import { toast } from "sonner";
 import { saveBillingSettings } from "@/lib/actions/invoices";
 import type { BillingView } from "@/lib/billing";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { GST_STATES } from "@/lib/gst-states";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-
-const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 
 export function BillingForm({ initial, configError }: { initial: BillingView; configError: string | null }) {
   const [v, setV] = useState<BillingView>(initial);
@@ -21,8 +20,8 @@ export function BillingForm({ initial, configError }: { initial: BillingView; co
 
   const field = (label: string, key: keyof BillingView, props: Record<string, unknown> = {}) => (
     <div className="space-y-1">
-      <Label>{label}</Label>
-      <Input value={String(v[key] ?? "")} onChange={(e) => set(key, e.target.value as never)} {...props} />
+      <Label htmlFor={`billing-${String(key)}`}>{label}</Label>
+      <Input id={`billing-${String(key)}`} value={String(v[key] ?? "")} onChange={(e) => set(key, e.target.value as never)} {...props} />
     </div>
   );
 
@@ -50,16 +49,18 @@ export function BillingForm({ initial, configError }: { initial: BillingView; co
         <CardContent className="grid gap-3 sm:grid-cols-2">
           {field("Legal name (required)", "legalName")}
           {field("Trade name", "tradeName")}
-          {field("GSTIN (15 characters, required)", "gstin", { maxLength: 15, onChange: (e: React.ChangeEvent<HTMLInputElement>) => set("gstin", e.target.value.toUpperCase()) })}
+          {field("GSTIN (15 characters, required)", "gstin", { maxLength: 15, onChange: (e: ChangeEvent<HTMLInputElement>) => set("gstin", e.target.value.toUpperCase()) })}
           {field("Email", "email")}
           {field("Address line 1 (required)", "addressLine1")}
           {field("Address line 2", "addressLine2")}
           {field("City", "city")}
           {field("Pincode", "pincode", { maxLength: 6 })}
           <div className="space-y-1">
-            <Label>State / state code (required)</Label>
+            <Label htmlFor="billing-stateCode">State / state code (required)</Label>
             <select
-              className={selectClass}
+              id="billing-stateCode"
+              className={nativeSelectClass}
+              style={nativeSelectStyle}
               value={v.stateCode}
               onChange={(e) => setV((p) => ({ ...p, stateCode: e.target.value, state: GST_STATES.find((s) => s.code === e.target.value)?.name ?? "" }))}
             >
@@ -79,10 +80,10 @@ export function BillingForm({ initial, configError }: { initial: BillingView; co
           <CardTitle className="text-sm">Invoice defaults</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-3">
-          {field("Default SAC code", "defaultSacCode", { maxLength: 8, placeholder: "998314" })}
+          {field("Default SAC code (HSN/SAC)", "defaultSacCode", { maxLength: 8, placeholder: "998314" })}
           <div className="space-y-1">
-            <Label>Invoice prefix</Label>
-            <Input value={v.invoicePrefix} onChange={(e) => set("invoicePrefix", e.target.value)} maxLength={20} />
+            <Label htmlFor="billing-invoicePrefix">Invoice prefix</Label>
+            <Input id="billing-invoicePrefix" value={v.invoicePrefix} onChange={(e) => set("invoicePrefix", e.target.value)} maxLength={20} />
             <p className="text-xs text-muted-foreground">{"{FY}"} becomes the financial year, e.g. INV/26-27/0001. Max 16 characters in total.</p>
           </div>
           {field("Signatory label", "signatoryLabel")}
@@ -93,11 +94,11 @@ export function BillingForm({ initial, configError }: { initial: BillingView; co
           <CardTitle className="text-sm">Bank &amp; UPI</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
-          <div className="space-y-1"><Label>Account name</Label><Input value={v.bankDetails.accountName} onChange={(e) => bank("accountName", e.target.value)} /></div>
-          <div className="space-y-1"><Label>Bank name</Label><Input value={v.bankDetails.bankName} onChange={(e) => bank("bankName", e.target.value)} /></div>
-          <div className="space-y-1"><Label>Account number</Label><Input value={v.bankDetails.accountNumber} onChange={(e) => bank("accountNumber", e.target.value)} /></div>
-          <div className="space-y-1"><Label>IFSC</Label><Input value={v.bankDetails.ifsc} onChange={(e) => bank("ifsc", e.target.value.toUpperCase())} maxLength={11} /></div>
-          <div className="space-y-1"><Label>UPI ID</Label><Input value={v.bankDetails.upiId} onChange={(e) => bank("upiId", e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="billing-accountName">Account name</Label><Input id="billing-accountName" value={v.bankDetails.accountName} onChange={(e) => bank("accountName", e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="billing-bankName">Bank name</Label><Input id="billing-bankName" value={v.bankDetails.bankName} onChange={(e) => bank("bankName", e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="billing-accountNumber">Account number</Label><Input id="billing-accountNumber" value={v.bankDetails.accountNumber} onChange={(e) => bank("accountNumber", e.target.value)} /></div>
+          <div className="space-y-1"><Label htmlFor="billing-ifsc">IFSC</Label><Input id="billing-ifsc" value={v.bankDetails.ifsc} onChange={(e) => bank("ifsc", e.target.value.toUpperCase())} maxLength={11} /></div>
+          <div className="space-y-1"><Label htmlFor="billing-upiId">UPI ID</Label><Input id="billing-upiId" value={v.bankDetails.upiId} onChange={(e) => bank("upiId", e.target.value)} /></div>
         </CardContent>
       </Card>
       <Button type="submit" disabled={pending}>

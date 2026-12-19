@@ -7,6 +7,8 @@ import { addClientNote } from "@/lib/actions/clients";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
+import { Label } from "@/components/ui/label";
+import { nativeSelectClass, nativeSelectStyle } from "@/lib/form-ux";
 import { RelativeTime } from "@/components/relative-time";
 import { cn } from "@/lib/utils";
 import { ROLE_LABELS, type ActivityKind } from "@/types";
@@ -62,7 +64,7 @@ export function ClientActivity({
       </CardHeader>
       <CardContent className="space-y-4">
         <form
-          className="flex flex-wrap gap-2"
+          className="flex flex-wrap items-end gap-2"
           action={(formData) => {
             start(async () => {
               try {
@@ -79,16 +81,24 @@ export function ClientActivity({
             });
           }}
         >
-          <select
-            name="kind"
-            className="h-10 rounded-lg border border-input bg-card px-2 text-sm"
-            defaultValue="note"
-          >
-            <option value="note">Note</option>
-            <option value="health">Account health</option>
-            <option value="ads">Ads</option>
-          </select>
-          <Input name="message" placeholder="Health check, ads update, follow-up…" className="min-w-48 flex-1" />
+          <div className="space-y-1">
+            <Label htmlFor="activity-kind">Type</Label>
+            <select
+              id="activity-kind"
+              name="kind"
+              className={nativeSelectClass}
+              style={nativeSelectStyle}
+              defaultValue="note"
+            >
+              <option value="note">Note</option>
+              <option value="health">Account health</option>
+              <option value="ads">Ads</option>
+            </select>
+          </div>
+          <div className="min-w-48 flex-1 space-y-1">
+            <Label htmlFor="activity-message">Activity note</Label>
+            <Input id="activity-message" name="message" placeholder="Health check, ads update, follow-up…" />
+          </div>
           <Button type="submit" size="sm" disabled={pending}>
             {pending ? "Saving…" : "Log"}
           </Button>
