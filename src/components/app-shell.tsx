@@ -1,7 +1,7 @@
 "use client";
 
 import type { ReactNode } from "react";
-import { useState } from "react";
+import { useState, useSyncExternalStore } from "react";
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { Boxes, FileText, Inbox, Landmark, LayoutDashboard, LogOut, Menu, Users, FolderKanban, Search, Shield, X } from "lucide-react";
@@ -55,6 +55,11 @@ export function AppShell({
 }) {
   const pathname = usePathname();
   const [mobileOpen, setMobileOpen] = useState(false);
+  const shortcutHint = useSyncExternalStore(
+    () => () => {},
+    () => (/Mac|iPhone|iPad|iPod/.test(navigator.userAgent) ? "⌘K" : "Ctrl+K"),
+    () => "Ctrl+K",
+  );
   const nav = links.filter(
     (l) => (!l.permission || permissions[l.permission]) && (!l.roles || l.roles.includes(user.role)),
   );
@@ -170,7 +175,7 @@ export function AppShell({
           >
             <Search className="h-3.5 w-3.5" />
             Jump to
-            <kbd className="rounded border bg-card px-1.5 py-0.5 font-mono text-[10px]">⌘K</kbd>
+            <kbd className="rounded border bg-card px-1.5 py-0.5 font-mono text-[10px]">{shortcutHint}</kbd>
           </button>
         </header>
         <main className="min-w-0 flex-1 overflow-auto p-4 md:p-8 print:overflow-visible print:p-0">
