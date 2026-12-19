@@ -6,8 +6,8 @@ import { dbConnect } from "@/lib/db";
 import { logClientActivity } from "@/lib/activity";
 import { canSeeColumn } from "@/lib/columns";
 import { istDateToInstant } from "@/lib/ist-date";
-import { clientProofUrl } from "@/lib/proof";
-import { splitGross, summarizePayments, toPaise, validGstRate, round2 } from "@/lib/payments-math";
+import { requireClientProof } from "@/lib/proof";
+import { round2, splitGross, summarizePayments, toPaise, validGstRate } from "@/lib/payments-math";
 import { assertCanAccessClient, requireUser, type SessionUser } from "@/lib/rbac";
 import { Client } from "@/models/client";
 import { Payment } from "@/models/payment";
@@ -51,6 +51,7 @@ export async function recordPayment(
   const paidAt = istDateToInstant(data.paidOn);
   if (!paidAt) throw new Error("Enter a valid payment date");
   if (paidAt.getTime() > Date.now() + 60_000) throw new Error("Payment date cannot be in the future");
+  const proofUrl = requireClientProof(clientId, data.proofUrl);
 
   const client = await Client.findById(clientId).select("salesAmount gstRate lifecycleStatus").lean();
   if (!client || client.lifecycleStatus !== "active") throw new Error("Client not found");
@@ -68,9 +69,9 @@ export async function recordPayment(
     const existing = await Payment.find({ clientId: new Types.ObjectId(clientId), voidedAt: null })
       .select("amount")
       .lean();
-    const paid = summarizePayments(total, existing).paid;
-    if (toPaise(paid) + toPaise(amount) > toPaise(total)) {
-      throw new Error(`That is more than the pending balance (₹${round2(total - paid).toLocaleString("en-IN")})`);
+    const pending = summarizePayments(total, existing).pending;
+    if (toPaise(amount) > toPaise(pending)) {
+      throw new Error(`That is more than the pending balance (₹${pending.toLocaleString("en-IN")})`);
     }
   }
 
@@ -81,7 +82,7 @@ export async function recordPayment(
     mode: data.mode,
     reference: (data.reference || "").trim(),
     notes: (data.notes || "").trim(),
-    proofUrl: clientProofUrl(clientId, data.proofUrl),
+    proofUrl,
     gstTreatment: data.gstTreatment,
     gstRate: split.rate,
     taxableAmount: split.taxable,

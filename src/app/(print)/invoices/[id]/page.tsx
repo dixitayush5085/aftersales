@@ -6,15 +6,23 @@ import { assertCanAccessClient } from "@/lib/rbac";
 import { getInvoiceById, getInvoiceClientId } from "@/lib/queries/invoices";
 import { InvoiceActions } from "@/components/invoice-actions";
 import { InvoiceDocument } from "@/components/invoice-document";
+import { InvoicePrintTrigger } from "@/components/invoice-print-trigger";
 import { normalizeRole } from "@/types";
 
 export const metadata = { title: "Tax Invoice" };
 
-export default async function InvoicePage({ params }: { params: Promise<{ id: string }> }) {
+export default async function InvoicePage({
+  params,
+  searchParams,
+}: {
+  params: Promise<{ id: string }>;
+  searchParams: Promise<{ print?: string }>;
+}) {
   await connection();
   const session = await auth();
   if (!session?.user?.id) return null;
   const { id } = await params;
+  const query = await searchParams;
   const role = normalizeRole(session.user.role);
   const user = { ...session.user, role };
 
@@ -33,6 +41,7 @@ export default async function InvoicePage({ params }: { params: Promise<{ id: st
 
   return (
     <>
+      <InvoicePrintTrigger enabled={query.print === "1"} />
       <InvoiceActions
         id={invoice.id}
         status={invoice.status}

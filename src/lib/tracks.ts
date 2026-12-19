@@ -4,16 +4,48 @@ export function isTrack(value: unknown): value is Track {
   return typeof value === "string" && (TRACKS as readonly string[]).includes(value);
 }
 
+/** Lowercase a plan string and collapse spaces / hyphens to underscores. */
+export function planKey(plan: string | null | undefined): string {
+  return (plan || "")
+    .trim()
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, "_")
+    .replace(/^_|_$/g, "");
+}
+
+const TRACK_ALIASES: Record<string, Track> = {
+  all_platforms: "all_platforms",
+  all_platform: "all_platforms",
+  all: "all_platforms",
+  amazon_fba: "amazon_fba",
+  amazon: "amazon_fba",
+  fba: "amazon_fba",
+  flipkart: "all_platforms",
+  meesho: "all_platforms",
+};
+
 /**
- * Map any stored or incoming plan value onto a canonical track.
+ * Map a stored or incoming plan value onto a canonical track.
  *
- * Canonical values pass straight through. Legacy / free-text values (LMS webhooks,
- * old records) use the same precedence the old `platformsForPlan` had:
- *   empty / contains "all"     -> all_platforms
- *   contains "amazon" or "fba" -> amazon_fba
- *   anything else (including "flipkart" / "meesho" only) -> all_platforms
+ * Canonical values and a closed set of exact aliases pass through. Unknown
+ * strings (including free text that merely *contains* "all" or "amazon")
+ * become `all_platforms` rather than guessing from a substring.
  */
 export function normalizeTrack(plan: string | null | undefined): Track {
+  const raw = (plan || "").trim().toLowerCase();
+  if (isTrack(raw)) return raw;
+  const key = planKey(plan);
+  if (!key) return "all_platforms";
+  return TRACK_ALIASES[key] ?? "all_platforms";
+}
+
+/**
+ * One-time tracks-v1 assignment for documents that still have no `track`.
+ * Keeps the historical substring rules so existing `planType` values map the
+ * same way they did when the flag first ran. Runtime matching uses
+ * `normalizeTrack` (exact aliases only).
+ */
+export function legacyNormalizeTrack(plan: string | null | undefined): Track {
   const raw = (plan || "").trim().toLowerCase();
   if (isTrack(raw)) return raw;
   if (!raw || raw.includes("all")) return "all_platforms";

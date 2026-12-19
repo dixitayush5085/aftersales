@@ -54,6 +54,8 @@ export type LmsWebhookPayload = {
   platforms?: string[] | string;
   /** In the LMS this is the same platform slugs as `platforms` (not an After Sales track). */
   tracks?: string[] | string;
+  /** LMS conversion coverage: single marketplace vs every marketplace. */
+  platformScope?: "single" | "all" | string;
 };
 
 const SKIPPABLE = 2 * 60_000;
@@ -146,7 +148,11 @@ export async function upsertConvertedClient(payload: LmsWebhookPayload) {
   const amount = Math.max(0, Number(payload.saleAmount ?? payload.salesAmount ?? 0) || 0);
   const saleDate = payload.saleDate ? new Date(payload.saleDate) : null;
   const validSaleDate = saleDate && !Number.isNaN(saleDate.getTime()) ? saleDate : null;
-  const lmsPlatforms = parseLmsPlatforms(payload.platforms, payload.tracks);
+  const scopedPlatforms =
+    String(payload.platformScope || "").toLowerCase() === "all"
+      ? [...PLATFORMS]
+      : parseLmsPlatforms(payload.platforms, payload.tracks);
+  const lmsPlatforms = scopedPlatforms;
   const productPlan = parseProductPlan(payload.productPlan);
   const gstStatus = ["YES", "NO", "APPLIED", "APPLIED_THROUGH_US"].includes(
     String(payload.gstStatus),
@@ -161,14 +167,22 @@ export async function upsertConvertedClient(payload: LmsWebhookPayload) {
     lmsSaleId: payload.lmsSaleId ?? existing?.lmsSaleId ?? null,
     name: payload.name ?? existing?.name ?? "",
     mobile: payload.mobile ?? existing?.mobile ?? "",
-    email: payload.email ?? existing?.email ?? "",
-    state: payload.state ?? existing?.state ?? "",
-    city: payload.city ?? existing?.city ?? "",
-    address: payload.address ?? existing?.address ?? "",
-    pincode: payload.pincode ?? existing?.pincode ?? "",
+    email: payload.email || existing?.email || "",
+    state: payload.state || existing?.state || "",
+    city: payload.city || existing?.city || "",
+    address: payload.address || existing?.address || "",
+    pincode: payload.pincode || existing?.pincode || "",
     gstStatus,
-    ...(payload.gstin ? { gstin: String(payload.gstin).trim().toUpperCase() } : {}),
-    ...(payload.companyName ? { companyName: String(payload.companyName).trim() } : {}),
+    ...(payload.gstin
+      ? { gstin: String(payload.gstin).trim().toUpperCase() }
+      : existing?.gstin
+        ? { gstin: existing.gstin }
+        : {}),
+    ...(payload.companyName
+      ? { companyName: String(payload.companyName).trim() }
+      : existing?.companyName
+        ? { companyName: existing.companyName }
+        : {}),
     // A replay must not replace a contract amount already stored for this client.
     ...(existing ? {} : { salesAmount: amount }),
     saleDate: validSaleDate ?? existing?.saleDate ?? null,

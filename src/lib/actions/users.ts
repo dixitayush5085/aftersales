@@ -12,10 +12,15 @@ import {
   requireUser,
   visibleUserIds,
 } from "@/lib/rbac";
-import { Group } from "@/models/group";
 import { User } from "@/models/user";
 import { canGrantRole, nextRole, normalizeRole, ROLES, type Role, type Track } from "@/types";
 import { isTrack } from "@/lib/tracks";
+
+async function findManager(id: string) {
+  const manager = await User.findById(id);
+  if (!manager || normalizeRole(String(manager.role)) !== "MANAGER") return null;
+  return manager;
+}
 
 export async function inviteUser(input: {
   name: string;
@@ -42,7 +47,7 @@ export async function inviteUser(input: {
     if (actor.role === "MANAGER") {
       managerId = actor.id;
     } else if (input.reportsTo) {
-      const manager = await User.findOne({ _id: input.reportsTo, role: "MANAGER" });
+      const manager = await findManager(input.reportsTo);
       if (!manager) throw new Error("Select a Manager for this Account Specialist");
       managerId = String(manager._id);
     }
@@ -61,17 +66,6 @@ export async function inviteUser(input: {
 
   revalidateTeam();
   return { id: String(user._id), inviteToken };
-}
-
-export async function createGroup(name: string, managerUserId: string) {
-  const actor = await requireUser();
-  if (actor.role !== "ADMIN") throw new Error("Forbidden");
-  await dbConnect();
-  const manager = await User.findOne({ _id: managerUserId, role: "MANAGER" });
-  if (!manager) throw new Error("Manager not found");
-  const group = await Group.create({ name: name.trim(), smUserId: manager._id });
-  revalidatePath("/admin/groups");
-  return { id: String(group._id) };
 }
 
 function newAccessToken() {
@@ -101,7 +95,7 @@ export async function setReportsTo(userId: string, reportsToId: string) {
   }
 
   if (role === "ACCOUNT_SPECIALIST") {
-    const manager = await User.findOne({ _id: reportsToId, role: "MANAGER" });
+    const manager = await findManager(reportsToId);
     if (!manager) throw new Error("Select a Manager");
     if (actor.role !== "ADMIN" && String(manager._id) !== actor.id) throw new Error("Forbidden");
     user.managerId = manager._id;
@@ -193,18 +187,6 @@ export async function listStaff() {
     managerId: u.managerId ? String(u.managerId) : "",
     groupId: u.groupId ? String(u.groupId) : "",
     inviteToken: String(u.inviteToken || ""),
-  }));
-}
-
-export async function listGroups() {
-  const actor = await requireUser();
-  if (actor.role !== "ADMIN") return [];
-  await dbConnect();
-  const groups = await Group.find().lean();
-  return groups.map((g) => ({
-    id: String(g._id),
-    name: g.name,
-    smUserId: String(g.smUserId),
   }));
 }
 

@@ -31,7 +31,7 @@ export function InvoiceActions({
       </Button>
       <div className="flex items-center gap-2">
         <Button type="button" size="sm" onClick={() => window.print()}>
-          <Printer className="h-4 w-4" /> Download PDF / Print
+          <Printer className="h-4 w-4" /> Download PDF
         </Button>
         {canVoid && status === "ISSUED" ? (
           <Button

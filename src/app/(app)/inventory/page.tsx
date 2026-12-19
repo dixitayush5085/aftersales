@@ -3,7 +3,7 @@ import { redirect } from "next/navigation";
 import { Boxes } from "lucide-react";
 import { connection } from "next/server";
 import { auth } from "@/lib/auth";
-import { getAdminStock, getInventoryOverview } from "@/lib/queries/inventory";
+import { bookedUnitsByName, getAdminStock, getInventoryOverview } from "@/lib/queries/inventory";
 import { AdminStockControls } from "@/components/admin-stock-controls";
 import { EmptyState } from "@/components/empty-state";
 import { Pagination } from "@/components/pagination";
@@ -37,18 +37,27 @@ export default async function InventoryPage({
   if (session.user.role !== "ADMIN" && session.user.role !== "MANAGER") redirect("/");
 
   const params = await searchParams;
-  const [data, admin] = await Promise.all([
-    getInventoryOverview({
-      track: params.track,
-      aging: params.aging,
-      status: params.status,
-      q: params.q,
-      page: Number(params.page || 1),
-    }),
-    getAdminStock(session.user),
-  ]);
-  const { summary, filters } = data;
   const isAdmin = session.user.role === "ADMIN";
+  const [data, admin, booked] = await Promise.all([
+    isAdmin
+      ? getInventoryOverview({
+          track: params.track,
+          aging: params.aging,
+          status: params.status,
+          q: params.q,
+          page: Number(params.page || 1),
+        })
+      : Promise.resolve(null),
+    getAdminStock(session.user),
+    bookedUnitsByName(),
+  ]);
+  const summary = data?.summary;
+  const filters = data?.filters ?? {
+    track: null,
+    status: "active",
+    aging: null,
+    q: "",
+  };
 
   const href = (next: Partial<Record<"track" | "aging" | "status" | "q" | "page", string | null>>) => {
     const merged: Record<string, string | null | undefined> = {
@@ -70,70 +79,84 @@ export default async function InventoryPage({
         <div>
           <h1 className="text-2xl font-semibold tracking-tight">Inventory</h1>
           <p className="text-sm text-muted-foreground">
-            Company stock is what you hold. Client stock is what each client holds.
+            Company stock is the sellable ledger. Client booked stock is reserved for each client and is adjusted separately.
           </p>
         </div>
         <AdminStockControls />
-        <TrackFilter
-          basePath="/inventory"
-          active={filters.track}
-          locked={false}
-          params={{
-            status: filters.status === "active" ? undefined : filters.status,
-            aging: filters.aging ?? undefined,
-            q: filters.q || undefined,
-          }}
-        />
+        {isAdmin ? (
+          <TrackFilter
+            basePath="/inventory"
+            active={filters.track}
+            locked={false}
+            params={{
+              status: filters.status === "active" ? undefined : filters.status,
+              aging: filters.aging ?? undefined,
+              q: filters.q || undefined,
+            }}
+          />
+        ) : null}
       </div>
 
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <Stat
           label="Admin stock on hand"
           value={String(admin.valuation.units)}
-          hint={`${admin.items.filter((item) => item.isActive).length} company SKUs · ${formatInr(admin.valuation.base)} excl. GST`}
+          hint={
+            isAdmin
+              ? `${admin.items.filter((item) => item.isActive).length} company SKUs · ${formatInr(admin.valuation.base)} excl. GST`
+              : `${admin.items.filter((item) => item.isActive).length} company SKUs`
+          }
         />
         <Stat
           label="Units sold to clients"
           value={String(admin.sold.units)}
-          hint={`${admin.sold.count} company-stock sales · ${formatInr(admin.sold.amount)}`}
+          hint={
+            isAdmin
+              ? `${admin.sold.count} company-stock sales · ${formatInr(admin.sold.amount)}`
+              : `${admin.sold.count} company-stock sales`
+          }
         />
-        <Stat
-          label="Client stock (all clients)"
-          value={String(summary.units)}
-          hint={`${summary.skus} client SKUs · ${summary.outOfStock} out of stock`}
-        />
-        <Stat label="Client stock value (excl. GST)" value={formatInr(summary.base)} hint={`Incl. GST ${formatInr(summary.total)}`} />
-        <Card>
-          <CardContent className="space-y-1 p-4">
-            <p className="text-xs text-muted-foreground">Idle client stock (excl. GST)</p>
-            {(
-              [
-                ["30", summary.aging.d30],
-                ["60", summary.aging.d60],
-                ["90", summary.aging.d90],
-                ["180", summary.aging.d180],
-                ["365", summary.aging.d365],
-              ] as const
-            ).map(([days, row]) => (
-              <Link
-                key={days}
-                href={href({ aging: days, status: null, page: null })}
-                className="flex items-center justify-between text-sm hover:text-primary"
-              >
-                <span>{days}+ days</span>
-                <span className="tabular-nums">
-                  {row.skus} SKUs · {formatInr(row.base)}
-                </span>
-              </Link>
-            ))}
-          </CardContent>
-        </Card>
+        {isAdmin && summary ? (
+          <>
+            <Stat
+              label="Client booked stock (all clients)"
+              value={String(summary.units)}
+              hint={`${summary.skus} booked SKUs · ${summary.outOfStock} out of stock`}
+            />
+            <Stat label="Client booked stock value (excl. GST)" value={formatInr(summary.base)} hint={`Incl. GST ${formatInr(summary.total)}`} />
+            <Card>
+              <CardContent className="space-y-1 p-4">
+                <p className="text-xs text-muted-foreground">Idle client booked stock (excl. GST)</p>
+                {(
+                  [
+                    ["30", summary.aging.d30],
+                    ["60", summary.aging.d60],
+                    ["90", summary.aging.d90],
+                    ["180", summary.aging.d180],
+                    ["365", summary.aging.d365],
+                  ] as const
+                ).map(([days, row]) => (
+                  <Link
+                    key={days}
+                    href={href({ aging: days, status: null, page: null })}
+                    className="flex items-center justify-between text-sm hover:text-primary"
+                  >
+                    <span>{days}+ days</span>
+                    <span className="tabular-nums">
+                      {row.skus} SKUs · {formatInr(row.base)}
+                    </span>
+                  </Link>
+                ))}
+              </CardContent>
+            </Card>
+          </>
+        ) : null}
       </div>
 
       <section className="space-y-3">
         <div>
           <h2 className="text-lg font-semibold">Company stock</h2>
-          <p className="text-sm text-muted-foreground">On hand for Admin / Manager. Sales below deduct from this pool.</p>
+          <p className="text-sm text-muted-foreground">Ledger on hand for Admin / Manager. Sales deduct this pool. Booked client quantities are warnings only.</p>
         </div>
         {admin.items.length === 0 ? (
           <EmptyState icon={Boxes} title="No company stock yet" description="Use Add stock to put the first SKU in the company pool." />
@@ -146,8 +169,8 @@ export default async function InventoryPage({
                   <TableHead>HSN</TableHead>
                   <TableHead className="text-right">Base / GST</TableHead>
                   <TableHead className="text-right">On hand</TableHead>
-                  <TableHead className="text-right">Value (excl. GST)</TableHead>
-                  {isAdmin ? <TableHead /> : null}
+                  {isAdmin ? <TableHead className="text-right">Value (excl. GST)</TableHead> : null}
+                  <TableHead />
                 </TableRow>
               </TableHeader>
               <TableBody>
@@ -169,12 +192,13 @@ export default async function InventoryPage({
                       {item.remaining <= 0 ? <Badge variant="destructive">Out</Badge> : item.remaining}
                       <p className="text-xs text-muted-foreground">of {item.quantity}</p>
                     </TableCell>
-                    <TableCell className="text-right tabular-nums">{formatInr(item.valueBase)}</TableCell>
-                    {isAdmin ? (
-                      <TableCell>
-                        <StockItemActions item={item} />
-                      </TableCell>
-                    ) : null}
+                    {isAdmin ? <TableCell className="text-right tabular-nums">{formatInr(item.valueBase)}</TableCell> : null}
+                    <TableCell>
+                      {booked[item.name.toLowerCase()] ? (
+                        <p className="mb-1 text-xs text-warning">{booked[item.name.toLowerCase()]} booked to clients</p>
+                      ) : null}
+                      <StockItemActions item={item} bookedUnits={booked[item.name.toLowerCase()] ?? 0} />
+                    </TableCell>
                   </TableRow>
                 ))}
               </TableBody>
@@ -219,9 +243,11 @@ export default async function InventoryPage({
         )}
       </section>
 
+      {isAdmin && data ? (
+        <>
       <div>
-        <h2 className="text-lg font-semibold">Client stock across all clients</h2>
-        <p className="text-sm text-muted-foreground">Each client&apos;s own inventory. Add or edit it from that client&apos;s Inventory tab.</p>
+        <h2 className="text-lg font-semibold">Client booked stock across all clients</h2>
+        <p className="text-sm text-muted-foreground">Reserved quantities for each client. Add or edit them from that client&apos;s Inventory tab. These rows are not the company ledger.</p>
       </div>
 
       <div className="flex flex-wrap items-center gap-3">
@@ -323,7 +349,7 @@ export default async function InventoryPage({
                       </p>
                     </TableCell>
                     <TableCell>
-                      <StockItemActions item={item} />
+                      {isAdmin ? <StockItemActions item={item} /> : null}
                     </TableCell>
                   </TableRow>
                 ))}
@@ -333,6 +359,8 @@ export default async function InventoryPage({
           <Pagination page={data.page} pageCount={data.pageCount} hrefFor={(p) => href({ page: String(p) })} />
         </>
       )}
+        </>
+      ) : null}
     </div>
   );
 }

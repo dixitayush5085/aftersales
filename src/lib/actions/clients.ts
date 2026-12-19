@@ -6,7 +6,7 @@ import { dbConnect } from "@/lib/db";
 import { logClientActivity } from "@/lib/activity";
 import { isTrack, normalizeTrack, platformsForTrack, trackOf } from "@/lib/tracks";
 import { istParts } from "@/lib/ist-date";
-import { clientProofUrl } from "@/lib/proof";
+import { requireClientProof } from "@/lib/proof";
 import { validGstRate } from "@/lib/payments-math";
 import { recordSaleLines, type SaleLineInput } from "@/lib/record-company-sale";
 import { decryptSecret, encryptSecret, secretHint } from "@/lib/secret-box";
@@ -317,6 +317,7 @@ export async function logClientSale(
     unitPrice?: number;
     sku?: string;
     gstTreatment?: "included" | "none";
+    discount?: number;
     lines?: SaleLineInput[];
     notes: string;
     proofUrl?: string;
@@ -325,7 +326,7 @@ export async function logClientSale(
   const user = await requireUser();
   await assertCanAccessClient(user, clientId);
   await dbConnect();
-  const proofUrl = clientProofUrl(clientId, data.proofUrl);
+  const proofUrl = requireClientProof(clientId, data.proofUrl);
   const notes = (data.notes || "").trim();
   const now = new Date();
 
@@ -333,7 +334,7 @@ export async function logClientSale(
     data.lines && data.lines.length
       ? data.lines
       : data.itemId
-        ? [{ itemId: data.itemId, units: Number(data.units), unitPrice: data.unitPrice, gstTreatment: data.gstTreatment }]
+        ? [{ itemId: data.itemId, units: Number(data.units), unitPrice: data.unitPrice, discount: data.discount, gstTreatment: data.gstTreatment }]
         : [];
 
   if (lines.length) {

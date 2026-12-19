@@ -10,6 +10,7 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
   const r = invoice.recipient;
   const bank = s.bankDetails;
   const inter = invoice.isInterState;
+  const taxed = Number(invoice.gstRate) > 0;
   const hasBank = Boolean(bank.accountNumber || bank.upiId);
   const cell = "border border-neutral-400 px-1.5 py-1";
   const num = `${cell} text-right tabular-nums`;
@@ -30,8 +31,8 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
       <div className="border border-neutral-800">
         <header className="flex items-start justify-between border-b border-neutral-800 px-3 py-2">
           <div>
-            <h1 className="text-xl font-bold tracking-wide">TAX INVOICE</h1>
-            <p className="text-[10px] text-neutral-600">Original for Recipient</p>
+            <h1 className="text-xl font-bold tracking-wide">{taxed ? "TAX INVOICE" : "INVOICE"}</h1>
+            <p className="text-[10px] text-neutral-600">{taxed ? "Original for Recipient" : "No GST charged"}</p>
           </div>
           <dl className="grid grid-cols-[auto_auto] gap-x-3 text-right">
             <dt className="text-neutral-600">Invoice No.</dt>
@@ -81,14 +82,16 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
               <th className={cell}>Qty</th>
               <th className={cell}>Rate</th>
               <th className={cell}>Taxable Value</th>
-              {inter ? (
-                <th className={cell}>IGST {invoice.igstRate}%</th>
-              ) : (
-                <>
-                  <th className={cell}>CGST {invoice.cgstRate}%</th>
-                  <th className={cell}>SGST {invoice.sgstRate}%</th>
-                </>
-              )}
+              {taxed ? (
+                inter ? (
+                  <th className={cell}>IGST {invoice.igstRate}%</th>
+                ) : (
+                  <>
+                    <th className={cell}>CGST {invoice.cgstRate}%</th>
+                    <th className={cell}>SGST {invoice.sgstRate}%</th>
+                  </>
+                )
+              ) : null}
               <th className={cell}>Total</th>
             </tr>
           </thead>
@@ -100,23 +103,28 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
                   {item.description}
                   {item.discount > 0 ? <span className="block text-[10px] text-neutral-600">Discount: ₹{inr(item.discount)}</span> : null}
                 </td>
-                <td className={`${cell} text-center`}>{item.hsn || item.sacCode}</td>
+                <td className={`${cell} text-center`}>
+                  {item.hsn || item.sacCode}
+                  <span className="block text-[10px] text-neutral-600">{item.hsn ? "HSN" : "SAC"}</span>
+                </td>
                 <td className={`${cell} text-center`}>{item.quantity}</td>
                 <td className={num}>{inr(item.rate)}</td>
                 <td className={num}>{inr(item.taxableValue)}</td>
-                {inter ? (
-                  <td className={num}>{inr(item.igstAmount)}</td>
-                ) : (
-                  <>
-                    <td className={num}>{inr(item.cgstAmount)}</td>
-                    <td className={num}>{inr(item.sgstAmount)}</td>
-                  </>
-                )}
+                {taxed ? (
+                  inter ? (
+                    <td className={num}>{inr(item.igstAmount)}</td>
+                  ) : (
+                    <>
+                      <td className={num}>{inr(item.cgstAmount)}</td>
+                      <td className={num}>{inr(item.sgstAmount)}</td>
+                    </>
+                  )
+                ) : null}
                 <td className={num}>{inr(item.total)}</td>
               </tr>
             ))}
             <tr style={{ height: "28mm" }}>
-              <td className={cell} colSpan={inter ? 8 : 9} />
+              <td className={cell} colSpan={taxed ? (inter ? 8 : 9) : 7} />
             </tr>
           </tbody>
         </table>
@@ -135,13 +143,17 @@ export function InvoiceDocument({ invoice }: { invoice: InvoiceView }) {
           </div>
           <dl className="px-3 py-2 tabular-nums">
             <Line label="Taxable Value" value={inr(invoice.subTotal)} />
-            {inter ? (
-              <Line label={`IGST @ ${invoice.igstRate}%`} value={inr(invoice.igstAmount)} />
+            {taxed ? (
+              inter ? (
+                <Line label={`IGST @ ${invoice.igstRate}%`} value={inr(invoice.igstAmount)} />
+              ) : (
+                <>
+                  <Line label={`CGST @ ${invoice.cgstRate}%`} value={inr(invoice.cgstAmount)} />
+                  <Line label={`SGST @ ${invoice.sgstRate}%`} value={inr(invoice.sgstAmount)} />
+                </>
+              )
             ) : (
-              <>
-                <Line label={`CGST @ ${invoice.cgstRate}%`} value={inr(invoice.cgstAmount)} />
-                <Line label={`SGST @ ${invoice.sgstRate}%`} value={inr(invoice.sgstAmount)} />
-              </>
+              <Line label="GST" value="No GST" />
             )}
             <Line label="Total Tax" value={inr(invoice.totalTax)} />
             {invoice.roundOff !== 0 ? <Line label="Round off" value={inr(invoice.roundOff)} /> : null}

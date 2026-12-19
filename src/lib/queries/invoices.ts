@@ -19,6 +19,7 @@ function toView(r: Row) {
     number: r.number,
     clientId: idString(r.clientId),
     paymentId: r.paymentId ? idString(r.paymentId) : null,
+    saleGroupId: r.saleGroupId ? idString(r.saleGroupId) : null,
     status: r.status as "ISSUED" | "VOID",
     invoiceDate: new Date(r.invoiceDate).toISOString(),
     supplier: JSON.parse(JSON.stringify(r.supplier ?? {})) as Record<string, unknown> & {
@@ -81,6 +82,31 @@ function toView(r: Row) {
   };
 }
 
+function applyBalance(
+  view: InvoiceView,
+  opts: { paymentAmount?: number | null; clientPaid: number },
+) {
+  if (view.status === "VOID") {
+    view.amountReceived = 0;
+    view.balanceDue = 0;
+    view.paymentStatus = "UNPAID";
+    return view;
+  }
+  const received =
+    opts.paymentAmount != null
+      ? Math.max(0, Number(opts.paymentAmount) || 0)
+      : Math.min(view.grandTotal, Math.max(0, opts.clientPaid));
+  view.amountReceived = Math.round(received * 100) / 100;
+  view.balanceDue = Math.max(0, Math.round((view.grandTotal - view.amountReceived) * 100) / 100);
+  view.paymentStatus = view.balanceDue <= 0 ? "PAID" : view.amountReceived > 0 ? "PARTIAL" : "UNPAID";
+  return view;
+}
+
+async function clientPaidAmount(clientId: string) {
+  const rows = await Payment.find({ clientId: new Types.ObjectId(clientId), voidedAt: null }).select("amount").lean();
+  return rows.reduce((sum, row) => sum + Number(row.amount ?? 0), 0);
+}
+
 /** Invoices for one client. Account Specialists only ever see the current IST month. */
 export async function listClientInvoices(clientId: string, role: Role) {
   await dbConnect();
@@ -88,7 +114,20 @@ export async function listClientInvoices(clientId: string, role: Role) {
   const rows = await Invoice.find({ clientId: new Types.ObjectId(clientId), ...periodFilter("invoiceDate", period) })
     .sort({ invoiceDate: -1, sequence: -1 })
     .lean<Row[]>();
-  return rows.map(toView);
+  const views = rows.map(toView);
+  const paymentIds = rows.map((row) => row.paymentId).filter((id): id is Types.ObjectId => Boolean(id));
+  const payments = paymentIds.length
+    ? await Payment.find({ _id: { $in: paymentIds } }).select("amount voidedAt").lean()
+    : [];
+  const paymentById = new Map(payments.map((row) => [String(row._id), row]));
+  const clientPaid = await clientPaidAmount(clientId);
+  return views.map((view) => {
+    const payment = view.paymentId ? paymentById.get(view.paymentId) : null;
+    return applyBalance(view, {
+      paymentAmount: payment && !payment.voidedAt ? Number(payment.amount ?? 0) : view.paymentId ? 0 : null,
+      clientPaid,
+    });
+  });
 }
 
 /**
@@ -106,15 +145,12 @@ export async function getInvoiceById(id: string, role: Role) {
     if (at < range.start.getTime() || at >= range.end.getTime()) return null;
   }
   const view = toView(row);
-  if (row.paymentId && row.status !== "VOID") {
-    const payment = await Payment.findById(row.paymentId).select("amount voidedAt").lean();
-    if (payment && !payment.voidedAt) {
-      view.amountReceived = Number(payment.amount ?? 0);
-      view.balanceDue = Math.max(0, Math.round((view.grandTotal - view.amountReceived) * 100) / 100);
-      view.paymentStatus = view.balanceDue <= 0 ? "PAID" : view.amountReceived > 0 ? "PARTIAL" : "UNPAID";
-    }
-  }
-  return view;
+  const payment = row.paymentId ? await Payment.findById(row.paymentId).select("amount voidedAt").lean() : null;
+  const clientPaid = await clientPaidAmount(String(row.clientId));
+  return applyBalance(view, {
+    paymentAmount: payment && !payment.voidedAt ? Number(payment.amount ?? 0) : row.paymentId ? 0 : null,
+    clientPaid,
+  });
 }
 
 export async function getInvoiceClientId(id: string) {
@@ -185,10 +221,28 @@ export async function getInvoiceSummary(f: InvoiceFilters, page = 1, pageSize = 
 export async function listInvoicesForExport(f: InvoiceFilters): Promise<CsvInvoice[]> {
   await dbConnect();
   const rows = await Invoice.find(matchFor(f)).sort({ invoiceDate: 1, sequence: 1 }).lean<Row[]>();
+  const clientIds = [...new Set(rows.map((row) => String(row.clientId)))];
+  const paymentIds = rows.map((row) => row.paymentId).filter((id): id is Types.ObjectId => Boolean(id));
+  const [paidRows, payments] = await Promise.all([
+    clientIds.length
+      ? Payment.aggregate<{ _id: Types.ObjectId; paid: number }>([
+          { $match: { clientId: { $in: clientIds.map((id) => new Types.ObjectId(id)) }, voidedAt: null } },
+          { $group: { _id: "$clientId", paid: { $sum: "$amount" } } },
+        ])
+      : Promise.resolve([]),
+    paymentIds.length ? Payment.find({ _id: { $in: paymentIds } }).select("amount voidedAt").lean() : Promise.resolve([]),
+  ]);
+  const paidByClient = new Map(paidRows.map((row) => [String(row._id), Number(row.paid ?? 0)]));
+  const paymentById = new Map(payments.map((row) => [String(row._id), row]));
   return rows.map((r) => {
     const rec = r.recipient as unknown as { clientName?: string; brandOrCompanyName?: string; recipientGstin?: string; placeOfSupplyStateCode?: string };
     const istDay = new Date(new Date(r.invoiceDate).getTime() + 5.5 * 3_600_000).toISOString().slice(0, 10);
     const code = rec.placeOfSupplyStateCode ?? "";
+    const linked = r.paymentId ? paymentById.get(String(r.paymentId)) : null;
+    const view = applyBalance(toView(r), {
+      paymentAmount: r.paymentId ? (linked && !linked.voidedAt ? Number(linked.amount ?? 0) : 0) : null,
+      clientPaid: paidByClient.get(String(r.clientId)) ?? 0,
+    });
     return {
       number: r.number,
       invoiceDate: istDay,
@@ -199,12 +253,16 @@ export async function listInvoicesForExport(f: InvoiceFilters): Promise<CsvInvoi
       placeOfSupply: code ? `${code}-${stateName(code)}` : "",
       reverseCharge: Boolean(r.reverseCharge),
       gstRate: r.gstRate,
+      gstTreatment: Number(r.gstRate) > 0 ? "GST" : "No GST",
       taxable: r.subTotal,
       cgst: r.cgstAmount,
       sgst: r.sgstAmount,
       igst: r.igstAmount,
       roundOff: r.roundOff,
       total: r.grandTotal,
+      amountReceived: view.amountReceived,
+      balanceDue: view.balanceDue,
+      paymentStatus: view.paymentStatus,
       voidReason: r.voidReason || "",
     };
   });

@@ -119,7 +119,7 @@ export async function listClientPayments(
  */
 export async function getPaymentRollup(clientIds: Types.ObjectId[], range: MonthRange) {
   if (clientIds.length === 0) {
-    return { collected: 0, gstCollected: 0, pending: 0, pendingClients: 0, partialClients: 0 };
+    return { collected: 0, gstCollected: 0, pending: 0, pendingClients: 0, partialClients: 0, pendingRows: [] };
   }
   await dbConnect();
   const [month, perClient, contracts] = await Promise.all([
@@ -137,28 +137,38 @@ export async function getPaymentRollup(clientIds: Types.ObjectId[], range: Month
       { $match: { clientId: { $in: clientIds }, voidedAt: null } },
       { $group: { _id: "$clientId", paid: { $sum: "$amount" } } },
     ]),
-    Client.find({ _id: { $in: clientIds } }).select("salesAmount").lean(),
+    Client.find({ _id: { $in: clientIds } }).select("name companyName salesAmount").lean(),
   ]);
 
   const paidBy = new Map(perClient.map((row) => [String(row._id), toPaise(row.paid)]));
   let pendingPaise = 0;
   let pendingClients = 0;
   let partialClients = 0;
+  const pendingRows: { id: string; name: string; pending: number; status: "unpaid" | "partial" }[] = [];
   for (const client of contracts) {
-    const total = toPaise(Number(client.salesAmount ?? 0));
-    if (total <= 0) continue;
-    const paid = paidBy.get(String(client._id)) ?? 0;
-    if (paid < total) {
-      pendingPaise += total - paid;
+    const summary = summarizePayments(Number(client.salesAmount ?? 0), [
+      { amount: fromPaise(paidBy.get(String(client._id)) ?? 0) },
+    ]);
+    if (summary.total <= 0) continue;
+    if (summary.pending > 0) {
+      pendingPaise += toPaise(summary.pending);
       pendingClients += 1;
-      if (paid > 0) partialClients += 1;
+      if (summary.paid > 0) partialClients += 1;
+      pendingRows.push({
+        id: String(client._id),
+        name: client.companyName || client.name || "Client",
+        pending: summary.pending,
+        status: summary.paid > 0 ? "partial" : "unpaid",
+      });
     }
   }
+  pendingRows.sort((a, b) => b.pending - a.pending);
   return {
     collected: fromPaise(toPaise(Number(month[0]?.amount ?? 0))),
     gstCollected: fromPaise(toPaise(Number(month[0]?.gst ?? 0))),
     pending: fromPaise(pendingPaise),
     pendingClients,
     partialClients,
+    pendingRows: pendingRows.slice(0, 8),
   };
 }

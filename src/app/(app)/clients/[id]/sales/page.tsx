@@ -8,6 +8,7 @@ import { ClientSales } from "@/components/client-sales";
 import { isPeriodRestricted } from "@/lib/ist-date";
 import { PeriodFilter } from "@/components/period-filter";
 import { Pagination } from "@/components/pagination";
+import { getInvoiceContext } from "@/lib/invoice-context";
 
 export default async function ClientSalesPage({
   params,
@@ -29,15 +30,16 @@ export default async function ClientSalesPage({
   const role = session.user.role;
   const period = resolvePeriodForRole(query.period, role);
   const page = Number(query.page || 1);
-  const [sales, items] = await Promise.all([
+  const [sales, items, invoiceCtx] = await Promise.all([
     listClientSales(id, { period, page, role }),
     listSellableItems(id),
+    getInvoiceContext(id, role),
   ]);
   const base = `/clients/${id}/sales`;
   return (
     <div className="space-y-4">
       <PeriodFilter basePath={base} period={period} locked={isPeriodRestricted(role)} />
-      <ClientSales clientId={id} sales={sales} items={items} />
+      <ClientSales clientId={id} sales={sales} items={items} invoiceCtx={invoiceCtx} />
       <Pagination
         page={sales.page}
         pageCount={sales.pageCount}

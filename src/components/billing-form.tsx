@@ -48,16 +48,16 @@ export function BillingForm({ initial, configError }: { initial: BillingView; co
           <CardTitle className="text-sm">Supplier (printed on every invoice)</CardTitle>
         </CardHeader>
         <CardContent className="grid gap-3 sm:grid-cols-2">
-          {field("Legal name", "legalName")}
+          {field("Legal name (required)", "legalName")}
           {field("Trade name", "tradeName")}
-          {field("GSTIN (15 characters)", "gstin", { maxLength: 15, onChange: (e: React.ChangeEvent<HTMLInputElement>) => set("gstin", e.target.value.toUpperCase()) })}
+          {field("GSTIN (15 characters, required)", "gstin", { maxLength: 15, onChange: (e: React.ChangeEvent<HTMLInputElement>) => set("gstin", e.target.value.toUpperCase()) })}
           {field("Email", "email")}
-          {field("Address line 1", "addressLine1")}
+          {field("Address line 1 (required)", "addressLine1")}
           {field("Address line 2", "addressLine2")}
           {field("City", "city")}
           {field("Pincode", "pincode", { maxLength: 6 })}
           <div className="space-y-1">
-            <Label>State / state code</Label>
+            <Label>State / state code (required)</Label>
             <select
               className={selectClass}
               value={v.stateCode}

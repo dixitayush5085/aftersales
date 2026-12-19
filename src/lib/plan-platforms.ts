@@ -1,19 +1,19 @@
 import { PLATFORMS, type Platform, type Track } from "@/types";
-import { isCanonicalPlan, normalizeTrack, platformsForTrack } from "@/lib/tracks";
+import { isCanonicalPlan, normalizeTrack, planKey, platformsForTrack } from "@/lib/tracks";
 
 /**
- * Platforms a plan covers. Canonical tracks and the old "all" / amazon / fba strings
- * resolve through `normalizeTrack`. Legacy single-marketplace plans (flipkart or
- * meesho only) keep their old one-platform behaviour so existing clients don't change.
+ * Platforms a plan covers. Canonical tracks and exact aliases resolve through
+ * `normalizeTrack`. Legacy single-marketplace plans (`flipkart` / `meesho`)
+ * keep their one-platform behaviour. Substring matches are not used.
  */
 export function platformsForPlan(planType: string | null | undefined): Platform[] {
-  const plan = (planType || "").toLowerCase();
-  if (!isCanonicalPlan(plan) && plan && !plan.includes("all") && !plan.includes("amazon") && !plan.includes("fba")) {
-    if (plan.includes("flipkart")) return ["flipkart"];
-    if (plan.includes("meesho")) return ["meesho"];
-    return [...PLATFORMS];
+  const key = planKey(planType);
+  if (key === "flipkart") return ["flipkart"];
+  if (key === "meesho") return ["meesho"];
+  if (isCanonicalPlan(planType) || key) {
+    return platformsForTrack(normalizeTrack(planType));
   }
-  return platformsForTrack(normalizeTrack(planType));
+  return [...PLATFORMS];
 }
 
 export const PRODUCT_PLANS = ["BASIC", "STANDARD", "PREMIUM", "ENTERPRISE"] as const;

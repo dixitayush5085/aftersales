@@ -13,6 +13,7 @@ import { formatDate, formatInr, gstLabel } from "@/lib/format";
 import type { ClientColumn, Track } from "@/types";
 import { TrackBadge } from "@/components/track-badge";
 import { PlanBadge, SoldPlatformBadges } from "@/components/plan-badges";
+import { PaymentStatusBadge } from "@/components/payment-status-badge";
 
 type AmOption = { id: string; name: string; email: string; track?: Track | null };
 
@@ -148,7 +149,12 @@ function cellValue(col: ClientColumn, row: ClientListItem): ReactNode {
     case "gst":
       return <Badge variant={row.gstStatus === "NO" ? "muted" : "info"}>{gstLabel(row.gstStatus)}</Badge>;
     case "planAmount":
-      return <span className="tabular-nums">{formatInr(Number(row.salesAmount || 0))}</span>;
+      return (
+        <div className="space-y-1">
+          <span className="tabular-nums">{formatInr(Number(row.salesAmount || 0))}</span>
+          {row.paymentStatus ? <PaymentStatusBadge status={row.paymentStatus} pending={row.pending ?? undefined} /> : null}
+        </div>
+      );
     case "platforms":
       return <PlatformPills platforms={row.platforms} />;
     case "owner":

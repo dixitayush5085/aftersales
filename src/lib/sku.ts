@@ -1,5 +1,23 @@
-import { Counter } from "@/models/ops";
+import { Counter, InventoryItem } from "@/models/ops";
 import { SKU_PREFIX, SKU_START } from "@/types";
+
+const escapeRegex = (value: string) => value.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+/** Case-insensitive unique SKU names within company stock, or within one client's booked stock. */
+export async function assertUniqueSkuName(
+  name: string,
+  scope: { pool: "admin" | "client"; clientId?: string | null; excludeId?: string },
+) {
+  const trimmed = name.trim();
+  const filter: Record<string, unknown> = {
+    name: { $regex: `^${escapeRegex(trimmed)}$`, $options: "i" },
+    pool: scope.pool === "admin" ? "admin" : { $ne: "admin" },
+  };
+  if (scope.pool === "client") filter.clientId = scope.clientId;
+  if (scope.excludeId) filter._id = { $ne: scope.excludeId };
+  const clash = await InventoryItem.findOne(filter).select("sku name").lean();
+  if (clash) throw new Error(`A SKU named "${clash.name}" already exists`);
+}
 
 const COUNTER_ID = "sku";
 

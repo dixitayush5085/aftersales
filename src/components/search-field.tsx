@@ -17,10 +17,11 @@ export function SearchField({
   const searchParams = useSearchParams();
   const urlQ = searchParams.get("q") ?? defaultValue ?? "";
   const [value, setValue] = useState(urlQ);
-
-  useEffect(() => {
+  const [seenUrlQ, setSeenUrlQ] = useState(urlQ);
+  if (urlQ !== seenUrlQ) {
+    setSeenUrlQ(urlQ);
     setValue(urlQ);
-  }, [urlQ]);
+  }
 
   useEffect(() => {
     const q = value.trim();

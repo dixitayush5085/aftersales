@@ -10,6 +10,7 @@ import { PLATFORM_LABELS, ROLE_LABELS, TRACK_LABELS } from "@/types";
 import { TrackBadge } from "@/components/track-badge";
 import { TrackFilter } from "@/components/track-filter";
 import { canAssignClients, canSeeRolledBack, trackScopeFor } from "@/lib/rbac";
+import { PaymentStatusBadge } from "@/components/payment-status-badge";
 
 export default async function DashboardPage({
   searchParams,
@@ -113,6 +114,21 @@ export default async function DashboardPage({
               Months follow IST. Pending is contract total minus recorded payments across clients in this view.
             </p>
           </CardContent>
+          {data.payments.pendingRows.length ? (
+            <CardContent className="space-y-2 border-t pt-4">
+              <p className="text-xs font-medium text-muted-foreground">Clients with a pending or partial balance</p>
+              {data.payments.pendingRows.map((row) => (
+                <Link
+                  key={row.id}
+                  href={`/clients/${row.id}/payments`}
+                  className="flex items-center justify-between rounded-xl border bg-background/70 px-3 py-2 text-sm hover:border-primary/30"
+                >
+                  <span className="font-medium">{row.name}</span>
+                  <PaymentStatusBadge status={row.status} pending={row.pending} />
+                </Link>
+              ))}
+            </CardContent>
+          ) : null}
         </Card>
       ) : null}
       <TargetProgress

@@ -16,6 +16,7 @@ export default async function ClientInventoryPage({ params }: { params: Promise<
     notFound();
   }
   const isAdmin = session.user.role === "ADMIN";
+  const showValuation = isAdmin;
   const [data, companySales] = await Promise.all([
     listClientInventory(id, { includeArchived: isAdmin }),
     clientCompanySales(id),
@@ -25,6 +26,7 @@ export default async function ClientInventoryPage({ params }: { params: Promise<
       clientId={id}
       data={data}
       isAdmin={isAdmin}
+      showValuation={showValuation}
       defaultTrack={trackOf(client as { track?: string | null; planType?: string | null })}
       companySales={companySales}
     />

@@ -115,6 +115,10 @@ const SaleLogSchema = new Schema(
     voidedById: { type: Schema.Types.ObjectId, ref: "User", default: null },
     /** Price snapshot when sold from stock, so later price edits never rewrite history. */
     unitBasePricePaise: { type: Number, default: null },
+    /** Catalog / SKU base unit price at sale time. Discounts never write back to inventory. */
+    catalogUnitBasePaise: { type: Number, default: null },
+    /** Line discount in rupees, applied before GST. */
+    discountAmount: { type: Number, default: 0, min: 0 },
     gstRate: { type: Number, default: null },
     proofUrl: { type: String, default: "" },
     soldAt: { type: Date, required: true, default: Date.now },

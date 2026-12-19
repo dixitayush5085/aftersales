@@ -13,7 +13,7 @@ const PaymentSchema = new Schema(
     /** When the money arrived. Stored as an instant; shown and bucketed in IST. */
     paidAt: { type: Date, required: true, default: Date.now },
     mode: { type: String, enum: PAYMENT_MODES, default: "other" },
-    /** Bank / UPI reference, cheque number, etc. */
+    /** Transaction ID: bank UTR, UPI ref, cheque number, or cash receipt number. */
     reference: { type: String, default: "" },
     notes: { type: String, default: "" },
     proofUrl: { type: String, default: "" },

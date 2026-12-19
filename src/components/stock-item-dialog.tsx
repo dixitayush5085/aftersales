@@ -90,7 +90,7 @@ export function StockItemDialog({
           }}
         >
           <div className="space-y-1">
-            <Label>SKU name</Label>
+            <Label>SKU name (unique, case-insensitive)</Label>
             <Input name="name" defaultValue={item?.name} required />
           </div>
           {!item ? (

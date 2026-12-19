@@ -1,6 +1,6 @@
 import { Types } from "mongoose";
 import { linePricing } from "@/lib/inventory-math";
-import { round2, toPaise } from "@/lib/payments-math";
+import { fromPaise, round2, toPaise } from "@/lib/payments-math";
 import { InventoryItem, SaleLog, StockMovement } from "@/models/ops";
 import { User } from "@/models/user";
 
@@ -9,6 +9,8 @@ export type SaleLineInput = {
   units?: number;
   /** Rupees per unit, excluding GST. Omit to use the catalog base price. */
   unitPrice?: number;
+  /** Line discount in rupees, applied after unit price × units. Does not change the SKU base price. */
+  discount?: number;
   /** Lump amount for a general (no SKU) line. */
   amount?: number;
   /** "included" charges the SKU GST rate. "none" records the line with no tax. */
@@ -28,17 +30,30 @@ type Claimed = {
   };
   units: number;
   unitBasePaise: number;
+  catalogUnitBasePaise: number;
+  discountPaise: number;
   gstRate: number;
   gstTreatment: "included" | "none";
   pricing: ReturnType<typeof linePricing>;
 };
 
-async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { general: true; amount: number; units: number; gstTreatment: "included" | "none" }> {
+function discountPaiseOf(line: SaleLineInput, grossPaise: number) {
+  const discount = Number(line.discount ?? 0);
+  if (!Number.isFinite(discount) || discount < 0) throw new Error("Discount cannot be negative");
+  const paise = toPaise(discount);
+  if (paise > grossPaise) throw new Error("Discount cannot exceed the line amount");
+  return paise;
+}
+
+async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { general: true; amount: number; units: number; discount: number; gstTreatment: "included" | "none" }> {
   if (!line.itemId) {
-    const amount = round2(Number(line.amount) || 0);
+    const gross = round2(Number(line.amount) || 0);
+    if (!(gross > 0)) throw new Error("Sale amount is required");
+    const discountPaise = discountPaiseOf(line, toPaise(gross));
+    const amount = fromPaise(toPaise(gross) - discountPaise);
     if (!(amount > 0)) throw new Error("Sale amount is required");
     const units = Math.max(0, Math.floor(Number(line.units) || 0));
-    return { general: true, amount, units, gstTreatment: line.gstTreatment === "none" ? "none" : "included" };
+    return { general: true, amount, units, discount: discountPaise / 100, gstTreatment: line.gstTreatment === "none" ? "none" : "included" };
   }
   if (!Types.ObjectId.isValid(line.itemId)) throw new Error("Choose an item");
   const units = Number(line.units);
@@ -64,7 +79,8 @@ async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { ge
   }
   const gstTreatment = line.gstTreatment === "none" ? "none" : "included";
   const gstRate = gstTreatment === "none" ? 0 : Number(item.gstRate ?? 0);
-  const pricing = linePricing(unitBasePaise, gstRate, units);
+  const discountPaise = discountPaiseOf(line, unitBasePaise * units);
+  const pricing = linePricing(unitBasePaise, gstRate, units, discountPaise);
   if (pricing.total <= 0) throw new Error("Sale amount is required");
   return {
     item: {
@@ -78,6 +94,8 @@ async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { ge
     },
     units,
     unitBasePaise,
+    catalogUnitBasePaise: item.basePricePaise,
+    discountPaise,
     gstRate,
     gstTreatment,
     pricing,
@@ -105,7 +123,7 @@ export async function recordSaleLines(input: {
   const managerId = actor?.managerId ?? null;
   const saleGroupId = new Types.ObjectId();
   const taken: Claimed[] = [];
-  const prepared: Array<Claimed | { general: true; amount: number; units: number; gstTreatment: "included" | "none" }> = [];
+  const prepared: Array<Claimed | { general: true; amount: number; units: number; discount: number; gstTreatment: "included" | "none" }> = [];
 
   try {
     for (const line of input.lines) {
@@ -132,6 +150,7 @@ export async function recordSaleLines(input: {
           source: "client_stock",
           gstTreatment: row.gstTreatment,
           gstRate: 0,
+          discountAmount: row.discount,
           notes: input.notes,
           proofUrl: input.proofUrl,
           soldAt: input.now,
@@ -151,6 +170,8 @@ export async function recordSaleLines(input: {
         sku: row.item.sku ?? "",
         hsn: row.item.hsn ?? "",
         unitBasePricePaise: row.unitBasePaise,
+        catalogUnitBasePaise: row.catalogUnitBasePaise,
+        discountAmount: row.pricing.discount,
         gstRate: row.gstRate,
         gstTreatment: row.gstTreatment,
         taxableAmount: row.pricing.base,

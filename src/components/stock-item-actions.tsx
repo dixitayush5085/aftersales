@@ -8,10 +8,17 @@ import { Button } from "@/components/ui/button";
 import { StockItemDialog } from "@/components/stock-item-dialog";
 import type { InventoryItemView } from "@/lib/queries/inventory";
 
-/** Admin-only row actions. Nothing here deletes; archive and zero-out keep history. */
-export function StockItemActions({ item }: { item: InventoryItemView }) {
+/** Row actions. Nothing here deletes; archive and zero-out keep history. */
+export function StockItemActions({
+  item,
+  bookedUnits = 0,
+}: {
+  item: InventoryItemView;
+  bookedUnits?: number;
+}) {
   const router = useRouter();
   const [pending, start] = useTransition();
+  const ledger = item.pool === "admin";
 
   const run = (work: () => Promise<void>, done: string) =>
     start(async () => {
@@ -35,11 +42,22 @@ export function StockItemActions({ item }: { item: InventoryItemView }) {
             variant="outline"
             disabled={pending}
             onClick={() => {
-              const raw = window.prompt("Add (+5) or remove (-2) units:");
+              const raw = window.prompt(
+                ledger
+                  ? "Adjust company stock ledger. Add (+5) or remove (-2) units:"
+                  : "Adjust booked quantity. Add (+5) or remove (-2) units:",
+              );
               if (!raw) return;
               const reason = window.prompt("Reason for this adjustment:");
               if (!reason) return;
-              run(() => adjustStock(item.id, Number(raw), reason), "Stock adjusted");
+              const next = item.remaining + Number(raw);
+              if (ledger && bookedUnits > 0 && next < bookedUnits) {
+                const ok = window.confirm(
+                  `${bookedUnits} units of "${item.name}" are booked to clients. This ledger change does not update booked stock. Continue?`,
+                );
+                if (!ok) return;
+              }
+              run(() => adjustStock(item.id, Number(raw), reason), ledger ? "Stock ledger adjusted" : "Booked quantity adjusted");
             }}
           >
             Adjust
@@ -51,7 +69,11 @@ export function StockItemActions({ item }: { item: InventoryItemView }) {
               variant="outline"
               disabled={pending}
               onClick={() => {
-                const reason = window.prompt(`Zero out ${item.remaining} units. Reason:`);
+                const reason = window.prompt(
+                  ledger
+                    ? `Zero out ${item.remaining} ledger units. Booked client stock is unchanged. Reason:`
+                    : `Zero out ${item.remaining} booked units. Reason:`,
+                );
                 if (!reason) return;
                 run(() => zeroOutStockItem(item.id, reason), "Stock zeroed out");
               }}

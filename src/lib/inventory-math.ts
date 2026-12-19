@@ -7,17 +7,24 @@ export function gstOnPaise(basePaise: number, ratePercent: number) {
 
 /**
  * Price for `units` of a SKU. Tax is computed once on the line (base x units), not per
- * unit, so rounding never accumulates. Everything is integer paise until the edge.
+ * unit, so rounding never accumulates. `discountPaise` is a line discount in paise and
+ * never changes the SKU catalog price. Everything is integer paise until the edge.
  */
-export function linePricing(unitBasePaise: number, gstRate: number, units: number) {
+export function linePricing(unitBasePaise: number, gstRate: number, units: number, discountPaise = 0) {
   const qty = Math.max(0, Math.floor(units));
-  const basePaise = unitBasePaise * qty;
+  const grossPaise = unitBasePaise * qty;
+  const discount = Math.min(grossPaise, Math.max(0, Math.round(discountPaise)));
+  const basePaise = grossPaise - discount;
   const gstPaise = gstOnPaise(basePaise, gstRate);
   return {
     units: qty,
+    gross: fromPaise(grossPaise),
+    discount: fromPaise(discount),
     base: fromPaise(basePaise),
     gst: fromPaise(gstPaise),
     total: fromPaise(basePaise + gstPaise),
+    grossPaise,
+    discountPaise: discount,
     basePaise,
     gstPaise,
     totalPaise: basePaise + gstPaise,

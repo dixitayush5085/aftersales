@@ -110,7 +110,7 @@ export default async function InvoicesPage({
                       {inv.recipient.recipientGstin ? <p className="text-xs text-muted-foreground">{inv.recipient.recipientGstin}</p> : null}
                     </TableCell>
                     <TableCell>
-                      {inv.supplyType} · {inv.isInterState ? "IGST" : "CGST+SGST"}
+                      {inv.gstRate > 0 ? `${inv.supplyType} · ${inv.isInterState ? "IGST" : "CGST+SGST"}` : `${inv.supplyType} · No GST`}
                     </TableCell>
                     <TableCell className="text-right tabular-nums">{inr(inv.subTotal)}</TableCell>
                     <TableCell className="text-right tabular-nums">{inr(inv.totalTax)}</TableCell>

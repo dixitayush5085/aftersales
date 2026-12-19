@@ -14,12 +14,14 @@ export function ClientInventory({
   clientId,
   data,
   isAdmin,
+  showValuation,
   defaultTrack,
   companySales,
 }: {
   clientId: string;
   data: Data;
   isAdmin: boolean;
+  showValuation: boolean;
   defaultTrack: Track;
   companySales: { units: number; amount: number; count: number };
 }) {
@@ -28,28 +30,32 @@ export function ClientInventory({
 
   return (
     <div className="space-y-4">
-      <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-5">
-        <Stat label="Client stock SKUs" value={String(live.length)} hint="This client's own inventory" />
-        <Stat label="Client stock on hand" value={String(valuation.units)} hint="Units the client holds" />
-        <Stat label="Stock value (excl. GST)" value={formatInr(valuation.base)} />
-        <Stat label="Stock value (incl. GST)" value={formatInr(valuation.total)} hint={`GST ${formatInr(valuation.gst)}`} />
+      <div className={`grid gap-4 sm:grid-cols-2 ${showValuation ? "lg:grid-cols-5" : "lg:grid-cols-3"}`}>
+        <Stat label="Client booked stock SKUs" value={String(live.length)} hint="Reserved / booked for this client" />
+        <Stat label="Client booked stock on hand" value={String(valuation.units)} hint="Booked units, not the company ledger" />
+        {showValuation ? (
+          <>
+            <Stat label="Booked stock value (excl. GST)" value={formatInr(valuation.base)} />
+            <Stat label="Booked stock value (incl. GST)" value={formatInr(valuation.total)} hint={`GST ${formatInr(valuation.gst)}`} />
+          </>
+        ) : null}
         <Stat
           label="Sold from company stock"
           value={String(companySales.units)}
-          hint={`${companySales.count} sales · ${formatInr(companySales.amount)}. Not part of client stock.`}
+          hint={`${companySales.count} sales · ${formatInr(companySales.amount)}. Deducted from the company ledger.`}
         />
       </div>
 
       <Card>
         <CardHeader className="flex flex-row items-center justify-between space-y-0">
-          <CardTitle className="text-sm">Client stock</CardTitle>
+          <CardTitle className="text-sm">Client booked stock</CardTitle>
           {isAdmin ? <StockItemDialog clientId={clientId} defaultTrack={defaultTrack} /> : null}
         </CardHeader>
         <CardContent>
           {items.length === 0 ? (
             <p className="text-sm text-muted-foreground">
-              No stock recorded yet.
-              {isAdmin ? " Use Add stock to create the first SKU." : " Admin adds stock; you can log sales against it."}
+              No booked stock recorded yet.
+              {isAdmin ? " Use Add stock to create the first SKU." : " Admin adds booked stock. Company sales are logged on the Sales tab."}
             </p>
           ) : (
             <div className="overflow-x-auto">
@@ -104,7 +110,7 @@ export function ClientInventory({
         </CardContent>
       </Card>
       <p className="text-xs text-muted-foreground">
-        This is stock the client holds. A sale logged with an item on the Sales tab comes out of the stock on the Inventory page, not this list.
+        Booked stock is reserved for this client. Sales on the Sales tab deduct company stock ledger units, not this booked list.
       </p>
     </div>
   );

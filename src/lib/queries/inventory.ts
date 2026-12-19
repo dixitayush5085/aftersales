@@ -25,6 +25,7 @@ type ItemRow = {
   lastMovementAt?: Date | null;
   isActive?: boolean | null;
   archivedAt?: Date | null;
+  pool?: string | null;
 };
 
 export type InventoryItemView = ReturnType<typeof toView>;
@@ -57,9 +58,20 @@ function toView(row: ItemRow, clientName = "") {
     idleDays: last ? istDaysBetween(new Date(last)) : 0,
     isActive: row.isActive !== false,
     archivedAt: row.archivedAt ? new Date(row.archivedAt).toISOString() : null,
+    pool: row.pool === "admin" ? "admin" : "client",
     valueBase: value.base,
     valueTotal: value.total,
   };
+}
+
+/** Units currently booked to clients, keyed by lowercased SKU name. */
+export async function bookedUnitsByName() {
+  await dbConnect();
+  const rows = await InventoryItem.aggregate<{ _id: string; units: number }>([
+    { $match: { pool: { $ne: "admin" }, isActive: { $ne: false } } },
+    { $group: { _id: { $toLower: "$name" }, units: { $sum: "$remaining" } } },
+  ]);
+  return Object.fromEntries(rows.map((row) => [row._id, Number(row.units ?? 0)]));
 }
 
 /** Everything one client has in stock (the caller has already checked access). */
@@ -82,8 +94,9 @@ export async function listClientInventory(clientId: string, opts: { includeArchi
   };
 }
 
-/** Active company-stock SKUs for the client sale form. `clientId` is unused; stock is shared. */
-export async function listSellableItems(_clientId?: string) {
+/** Active company-stock SKUs for the client sale form. Stock is shared across clients. */
+export async function listSellableItems(clientId?: string) {
+  void clientId;
   await dbConnect();
   const rows = await InventoryItem.find({
     pool: "admin",

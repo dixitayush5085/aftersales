@@ -76,7 +76,7 @@ function AddAdminStockDialog() {
             This goes into company stock. It is not added to any client&apos;s inventory.
           </p>
           <div className="space-y-1">
-            <Label>SKU name</Label>
+            <Label>SKU name (unique, case-insensitive)</Label>
             <Input name="name" required />
           </div>
           <div className="grid grid-cols-2 gap-2">

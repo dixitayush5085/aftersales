@@ -46,21 +46,39 @@ export type InvoicePayment = {
   paidAt: string;
 };
 
-type Line = { description: string; sacCode: string; quantity: string; rate: string; discount: string };
+export type InvoiceSale = {
+  saleGroupId: string;
+  soldAt: string;
+  gstRate: number;
+  lines: { description: string; sacCode: string; quantity: number; rate: number; discount: number }[];
+};
+
+type Line = { id: string; description: string; sacCode: string; quantity: string; rate: string; discount: string };
 
 const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
 const money2 = (n: number) => (Math.round(n * 100) / 100).toString();
+const newLine = (partial: Partial<Line> = {}): Line => ({
+  id: crypto.randomUUID(),
+  description: "",
+  sacCode: "",
+  quantity: "1",
+  rate: "",
+  discount: "0",
+  ...partial,
+});
 
 export function InvoiceDialog({
   clientId,
   ctx,
   payment,
+  sale,
   label,
   variant = "outline",
 }: {
   clientId: string;
   ctx: InvoiceContext;
   payment?: InvoicePayment | null;
+  sale?: InvoiceSale | null;
   label: string;
   variant?: "outline" | "default" | "ghost";
 }) {
@@ -70,35 +88,65 @@ export function InvoiceDialog({
   const c = ctx.client;
 
   const initial = useMemo(() => {
-    const rate = payment ? payment.gstRate : c.gstRate ?? 18;
+    const rate = sale ? sale.gstRate : payment ? payment.gstRate : c.gstRate ?? 18;
     let taxable: number;
     if (payment) {
       taxable = payment.gstTreatment === "included" ? payment.taxableAmount : payment.amount;
     } else {
       taxable = rate > 0 ? Math.round((c.salesAmount * 10000) / (100 + rate)) / 100 : c.salesAmount;
     }
-    return {
-      gstRate: String(GST_RATE_OPTIONS.includes(rate as never) ? rate : 18),
-      line: {
-        description: c.serviceLabel,
-        sacCode: ctx.defaultSac,
-        quantity: "1",
-        rate: taxable > 0 ? money2(taxable) : "",
-        discount: "0",
-      } as Line,
-    };
-  }, [payment, c, ctx.defaultSac]);
+    const gstRate = String((GST_RATE_OPTIONS as readonly number[]).includes(rate) ? rate : 18);
+    const lines: Line[] = sale?.lines.length
+      ? sale.lines.map((line) =>
+          newLine({
+            description: line.description,
+            sacCode: line.sacCode || ctx.defaultSac,
+            quantity: String(line.quantity || 1),
+            rate: money2(line.rate),
+            discount: money2(line.discount || 0),
+          }),
+        )
+      : [
+          newLine({
+            description: c.serviceLabel,
+            sacCode: ctx.defaultSac,
+            quantity: "1",
+            rate: taxable > 0 ? money2(taxable) : "",
+            discount: "0",
+          }),
+        ];
+    return { gstRate, lines };
+  }, [payment, sale, c, ctx.defaultSac]);
 
   const [name, setName] = useState(c.name);
   const [brand, setBrand] = useState(c.companyName);
   const [address, setAddress] = useState(c.address);
   const [gstin, setGstin] = useState(c.gstin);
-  const [pos, setPos] = useState(c.stateCode || ctx.supplierStateCode);
+  const [pos, setPos] = useState(c.stateCode);
   const [gstRate, setGstRate] = useState(initial.gstRate);
-  const [lines, setLines] = useState<Line[]>([initial.line]);
-  const [notes, setNotes] = useState(payment ? `Against payment received on ${new Date(payment.paidAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}` : "");
+  const [lines, setLines] = useState<Line[]>(initial.lines);
+  const [notes, setNotes] = useState("");
+  const [attempted, setAttempted] = useState(false);
 
-  const isInterState = pos !== ctx.supplierStateCode;
+  function resetForm() {
+    setName(c.name);
+    setBrand(c.companyName);
+    setAddress(c.address);
+    setGstin(c.gstin);
+    setPos(c.stateCode);
+    setGstRate(initial.gstRate);
+    setLines(initial.lines.map((line) => ({ ...line, id: crypto.randomUUID() })));
+    setNotes(
+      payment
+        ? `Against payment received on ${new Date(payment.paidAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`
+        : sale
+          ? `Against sale on ${new Date(sale.soldAt).toLocaleDateString("en-IN", { timeZone: "Asia/Kolkata" })}`
+          : "",
+    );
+    setAttempted(false);
+  }
+
+  const isInterState = Boolean(pos) && pos !== ctx.supplierStateCode;
   const calc = useMemo(
     () =>
       computeInvoice({
@@ -116,7 +164,19 @@ export function InvoiceDialog({
     [lines, gstRate, isInterState],
   );
   const gstinProblem = gstin.trim() ? gstinError(gstin) : null;
-  const setLine = (i: number, patch: Partial<Line>) => setLines((ls) => ls.map((l, n) => (n === i ? { ...l, ...patch } : l)));
+  const addressProblem = !address.trim() ? "Billing address is required." : null;
+  const posProblem = !pos ? "Choose the place of supply." : null;
+  const lineProblems = lines.map((line, index) => {
+    const issues: string[] = [];
+    if (!line.description.trim()) issues.push("description");
+    if (!/^\d{4,8}$/.test(line.sacCode.trim())) issues.push("SAC / HSN");
+    if (!(Number(line.quantity) > 0)) issues.push("quantity");
+    if (!(Number(line.rate) >= 0) || line.rate === "") issues.push("rate");
+    const discount = Number(line.discount) || 0;
+    if (discount < 0 || discount > Number(line.rate) * Number(line.quantity) + 0.001) issues.push("discount");
+    return issues.length ? `Line ${index + 1}: enter ${issues.join(", ")}` : null;
+  });
+  const setLine = (id: string, patch: Partial<Line>) => setLines((ls) => ls.map((l) => (l.id === id ? { ...l, ...patch } : l)));
 
   function onGstinChange(value: string) {
     setGstin(value.toUpperCase());
@@ -125,10 +185,16 @@ export function InvoiceDialog({
   }
 
   function submit() {
+    setAttempted(true);
+    if (ctx.configError || gstinProblem || addressProblem || posProblem || lineProblems.some(Boolean) || calc.grandTotal <= 0) {
+      toast.error("Fix the highlighted invoice fields before issuing");
+      return;
+    }
     start(async () => {
       try {
         const result = await issueInvoice(clientId, {
           paymentId: payment?.id ?? null,
+          saleGroupId: sale?.saleGroupId ?? null,
           recipient: {
             clientName: name,
             brandOrCompanyName: brand,
@@ -157,15 +223,29 @@ export function InvoiceDialog({
 
   return (
     <>
-      <Button type="button" size="sm" variant={variant} onClick={() => setOpen(true)}>
+      <Button
+        type="button"
+        size="sm"
+        variant={variant}
+        onClick={() => {
+          resetForm();
+          setOpen(true);
+        }}
+      >
         {label}
       </Button>
-      <Dialog open={open} onOpenChange={setOpen}>
+      <Dialog
+        open={open}
+        onOpenChange={(next) => {
+          if (next) resetForm();
+          setOpen(next);
+        }}
+      >
         <DialogContent className="max-h-[92vh] max-w-3xl overflow-y-auto">
           <DialogHeader>
             <DialogTitle>Generate GST tax invoice</DialogTitle>
             <DialogDescription>
-              {payment ? "For this payment. " : "For the client contract. "}
+              {sale ? "For this sale. " : payment ? "For this payment. " : "For the client contract. "}
               Supplier state: {ctx.supplierStateName || "not set"} ({ctx.supplierStateCode || "—"}). Details are frozen once issued.
             </DialogDescription>
           </DialogHeader>
@@ -196,6 +276,19 @@ export function InvoiceDialog({
             <div className="space-y-1 sm:col-span-2">
               <Label>Billing address</Label>
               <Textarea rows={2} value={address} onChange={(e) => setAddress(e.target.value)} />
+              {attempted && addressProblem ? (
+                <p className="text-xs text-destructive">
+                  {addressProblem} Add it on the client Overview, or complete seller details in{" "}
+                  {ctx.isAdmin ? (
+                    <Link href="/admin/billing" className="underline">
+                      Billing settings
+                    </Link>
+                  ) : (
+                    "Billing settings"
+                  )}
+                  .
+                </p>
+              ) : null}
             </div>
             <div className="space-y-1">
               <Label>Recipient GSTIN (blank = B2C)</Label>
@@ -205,35 +298,57 @@ export function InvoiceDialog({
             <div className="space-y-1">
               <Label>Place of supply</Label>
               <select value={pos} onChange={(e) => setPos(e.target.value)} className={selectClass}>
+                <option value="">Select place of supply</option>
                 {GST_STATES.map((s) => (
                   <option key={s.code} value={s.code}>
                     {s.code} · {s.name}
                   </option>
                 ))}
               </select>
+              {attempted && posProblem ? (
+                <p className="text-xs text-destructive">
+                  {posProblem} Set the client state on Overview if it is missing.
+                </p>
+              ) : null}
             </div>
           </div>
 
           <div className="space-y-2">
             <div className="flex items-center justify-between">
               <Label>Line items</Label>
-              <Button type="button" size="sm" variant="ghost" onClick={() => setLines((ls) => [...ls, { ...initial.line, description: "", rate: "", quantity: "1" }])} disabled={lines.length >= 20}>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                onClick={() => setLines((ls) => [...ls, newLine({ sacCode: ctx.defaultSac })])}
+                disabled={lines.length >= 20}
+              >
                 <Plus className="h-4 w-4" /> Add line
               </Button>
             </div>
             {lines.map((l, i) => (
-              <div key={i} className="grid gap-2 rounded-xl border bg-background/70 p-3 sm:grid-cols-[1fr_90px_70px_110px_90px_auto]">
-                <Input aria-label="Description" placeholder="Service description" value={l.description} onChange={(e) => setLine(i, { description: e.target.value })} />
-                <Input aria-label="SAC" placeholder="SAC" value={l.sacCode} onChange={(e) => setLine(i, { sacCode: e.target.value })} />
-                <Input aria-label="Quantity" type="number" min="0" step="any" value={l.quantity} onChange={(e) => setLine(i, { quantity: e.target.value })} />
-                <Input aria-label="Rate (excl. GST)" type="number" min="0" step="0.01" placeholder="Rate" value={l.rate} onChange={(e) => setLine(i, { rate: e.target.value })} />
-                <Input aria-label="Discount" type="number" min="0" step="0.01" placeholder="Discount" value={l.discount} onChange={(e) => setLine(i, { discount: e.target.value })} />
-                <Button type="button" size="sm" variant="ghost" aria-label="Remove line" disabled={lines.length === 1} onClick={() => setLines((ls) => ls.filter((_, n) => n !== i))}>
-                  <Trash2 className="h-4 w-4" />
-                </Button>
+              <div key={l.id} className="space-y-1">
+                <div className="grid gap-2 rounded-xl border bg-background/70 p-3 sm:grid-cols-[1fr_90px_70px_110px_90px_auto]">
+                  <Input aria-label="Description" placeholder="Service description" value={l.description} onChange={(e) => setLine(l.id, { description: e.target.value })} />
+                  <Input aria-label="HSN or SAC" placeholder="HSN / SAC" value={l.sacCode} onChange={(e) => setLine(l.id, { sacCode: e.target.value })} />
+                  <Input aria-label="Quantity" type="number" min="0" step="any" value={l.quantity} onChange={(e) => setLine(l.id, { quantity: e.target.value })} />
+                  <Input aria-label="Rate (excl. GST)" type="number" min="0" step="0.01" placeholder="Rate" value={l.rate} onChange={(e) => setLine(l.id, { rate: e.target.value })} />
+                  <Input aria-label="Discount" type="number" min="0" step="0.01" placeholder="Discount" value={l.discount} onChange={(e) => setLine(l.id, { discount: e.target.value })} />
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    aria-label="Remove line"
+                    disabled={lines.length === 1}
+                    onClick={() => setLines((ls) => (ls.length === 1 ? ls : ls.filter((line) => line.id !== l.id)))}
+                  >
+                    <Trash2 className="h-4 w-4" />
+                  </Button>
+                </div>
+                {attempted && lineProblems[i] ? <p className="text-xs text-destructive">{lineProblems[i]}</p> : null}
               </div>
             ))}
-            <p className="text-xs text-muted-foreground">Rate is per unit, excluding GST. Columns: description, SAC, qty, rate, discount.</p>
+            <p className="text-xs text-muted-foreground">Rate is per unit, excluding GST. Columns: service description, HSN / SAC, qty, rate, discount.</p>
           </div>
 
           <div className="grid gap-3 sm:grid-cols-[160px_1fr]">
@@ -255,16 +370,22 @@ export function InvoiceDialog({
 
           <div className="rounded-xl border bg-muted/50 p-3 text-sm" data-testid="invoice-preview">
             <p className="mb-2 text-xs font-semibold uppercase tracking-wide text-muted-foreground">
-              {isInterState ? "Inter-state supply · IGST" : "Intra-state supply · CGST + SGST"} · {gin(gstin)}
+              {Number(gstRate) > 0
+                ? `${isInterState ? "Inter-state supply · IGST" : "Intra-state supply · CGST + SGST"} · ${gin(gstin)}`
+                : `No GST · ${gin(gstin)}`}
             </p>
             <Row label="Taxable value" value={formatInr2(calc.subTotal)} />
-            {isInterState ? (
-              <Row label={`IGST ${calc.igstRate}%`} value={formatInr2(calc.igstAmount)} />
+            {Number(gstRate) > 0 ? (
+              isInterState ? (
+                <Row label={`IGST ${calc.igstRate}%`} value={formatInr2(calc.igstAmount)} />
+              ) : (
+                <>
+                  <Row label={`CGST ${calc.cgstRate}%`} value={formatInr2(calc.cgstAmount)} />
+                  <Row label={`SGST ${calc.sgstRate}%`} value={formatInr2(calc.sgstAmount)} />
+                </>
+              )
             ) : (
-              <>
-                <Row label={`CGST ${calc.cgstRate}%`} value={formatInr2(calc.cgstAmount)} />
-                <Row label={`SGST ${calc.sgstRate}%`} value={formatInr2(calc.sgstAmount)} />
-              </>
+              <Row label="GST" value="No GST" />
             )}
             {calc.roundOff !== 0 ? <Row label="Round off" value={formatInr2(calc.roundOff)} /> : null}
             <Row label="Invoice total" value={formatInr2(calc.grandTotal)} strong />
@@ -275,7 +396,7 @@ export function InvoiceDialog({
             <Button type="button" variant="ghost" onClick={() => setOpen(false)}>
               Cancel
             </Button>
-            <Button type="button" onClick={submit} disabled={pending || Boolean(ctx.configError) || Boolean(gstinProblem) || calc.grandTotal <= 0}>
+            <Button type="button" onClick={submit} disabled={pending}>
               {pending ? "Issuing…" : "Issue invoice"}
             </Button>
           </div>

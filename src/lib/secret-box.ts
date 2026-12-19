@@ -1,6 +1,8 @@
 import crypto from "crypto";
 
 function key() {
+  // Production must set AUTH_SECRET. The fallback keeps local encrypted fields readable
+  // when a developer .env omitted the secret; it is not a production credential.
   return crypto.createHash("sha256").update(process.env.AUTH_SECRET || "dev-aftersales-auth-secret").digest();
 }
 

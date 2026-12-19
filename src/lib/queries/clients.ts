@@ -12,7 +12,10 @@ import {
 } from "@/lib/rbac";
 import { ClientActivity } from "@/models/activity";
 import { Client } from "@/models/client";
-import { SaleLog, Target } from "@/models/ops";
+import { InventoryItem, SaleLog, Target } from "@/models/ops";
+import { Invoice } from "@/models/billing";
+import { Payment } from "@/models/payment";
+import { fromPaise, summarizePayments, toPaise } from "@/lib/payments-math";
 import { User } from "@/models/user";
 import { Milestone, PlatformAccount } from "@/models/platform";
 import { idString } from "@/lib/utils";
@@ -22,6 +25,7 @@ import {
   type ClientColumn,
   type Platform,
   type PlatformStatus,
+  type PaymentStatus,
   type Role,
   type Track,
 } from "@/types";
@@ -29,6 +33,7 @@ import { trackOf } from "@/lib/tracks";
 import { getPaymentRollup } from "@/lib/queries/payments";
 import {
   clampPeriodForRole,
+  istDateKey,
   istMonthRange,
   periodFilter,
   periodKey,
@@ -45,6 +50,8 @@ export type ClientListItem = {
   city: string;
   gstStatus: string;
   salesAmount: number | null;
+  pending: number | null;
+  paymentStatus: PaymentStatus | null;
   saleDate: string | null;
   sourceCode: string;
   companyName: string;
@@ -128,6 +135,13 @@ export async function listClients(opts: {
   const amMap = new Map(ams.map((a) => [String(a._id), a.name]));
 
   const clientIds = rows.map((r) => r._id);
+  const paidRows = canAmount && clientIds.length
+    ? await Payment.aggregate<{ _id: Types.ObjectId; paid: number }>([
+        { $match: { clientId: { $in: clientIds }, voidedAt: null } },
+        { $group: { _id: "$clientId", paid: { $sum: "$amount" } } },
+      ])
+    : [];
+  const paidBy = new Map(paidRows.map((row) => [String(row._id), Number(row.paid ?? 0)]));
   const platforms = show.has("platforms")
     ? await PlatformAccount.find({ clientId: { $in: clientIds } }).lean()
     : [];
@@ -148,6 +162,10 @@ export async function listClients(opts: {
     city: show.has("city") ? r.city || "" : "",
     gstStatus: r.gstStatus,
     salesAmount: canAmount ? r.salesAmount ?? 0 : null,
+    pending: canAmount ? summarizePayments(Number(r.salesAmount ?? 0), [{ amount: paidBy.get(String(r._id)) ?? 0 }]).pending : null,
+    paymentStatus: canAmount
+      ? summarizePayments(Number(r.salesAmount ?? 0), [{ amount: paidBy.get(String(r._id)) ?? 0 }]).status
+      : null,
     saleDate: show.has("saleDate") && r.saleDate ? new Date(r.saleDate).toISOString() : null,
     sourceCode: show.has("sourceCode") ? r.sourceCode || "" : "",
     companyName: r.companyName || "",
@@ -469,13 +487,8 @@ export async function listClientSales(
   const page = Math.max(1, opts.page ?? 1);
   const clientObjectId = new Types.ObjectId(clientId);
   const filter = { clientId: clientObjectId, voidedAt: null, ...periodFilter("soldAt", period) };
-  const [total, rows, sum] = await Promise.all([
-    SaleLog.countDocuments(filter),
-    SaleLog.find(filter)
-      .sort({ soldAt: -1 })
-      .skip((page - 1) * HISTORY_PAGE_SIZE)
-      .limit(HISTORY_PAGE_SIZE)
-      .lean(),
+  const [rows, sum] = await Promise.all([
+    SaleLog.find(filter).sort({ soldAt: -1 }).lean(),
     SaleLog.aggregate([
       { $match: filter },
       { $group: { _id: null, total: { $sum: "$amount" } } },
@@ -487,6 +500,107 @@ export async function listClientSales(
     .select("name role")
     .lean();
   const people = new Map(actors.map((a) => [String(a._id), a]));
+  const itemIds = rows.map((row) => row.itemId).filter(Boolean);
+  const items = itemIds.length
+    ? await InventoryItem.find({ _id: { $in: itemIds } }).select("name sku").lean()
+    : [];
+  const itemMap = new Map(items.map((item) => [String(item._id), item]));
+  const groupIds = [...new Set(rows.map((row) => String(row.saleGroupId || row._id)))];
+  const invoices = groupIds.length
+    ? await Invoice.find({
+        clientId: clientObjectId,
+        saleGroupId: { $in: rows.map((row) => row.saleGroupId).filter(Boolean) },
+        status: "ISSUED",
+      })
+        .select("saleGroupId number")
+        .lean()
+    : [];
+  const invoiceByGroup = new Map(invoices.map((inv) => [String(inv.saleGroupId), { id: idString(inv._id), number: inv.number }]));
+
+  const grouped = new Map<string, typeof rows>();
+  for (const row of rows) {
+    const key = String(row.saleGroupId || row._id);
+    const list = grouped.get(key) ?? [];
+    list.push(row);
+    grouped.set(key, list);
+  }
+  const saleGroups = [...grouped.entries()].map(([groupId, lines]) => {
+    const first = lines[0];
+    const actor = people.get(String(first.userId));
+    const invoice = first.saleGroupId ? invoiceByGroup.get(String(first.saleGroupId)) ?? null : null;
+    const amountPaise = lines.reduce((total, line) => total + toPaise(Number(line.amount ?? 0)), 0);
+    const taxablePaise = lines.reduce((total, line) => total + toPaise(Number(line.taxableAmount ?? line.amount ?? 0)), 0);
+    const gstPaise = lines.reduce((total, line) => total + toPaise(Number(line.gstAmount ?? 0)), 0);
+    const discountPaise = lines.reduce((total, line) => total + toPaise(Number(line.discountAmount ?? 0)), 0);
+    return {
+      id: groupId,
+      saleGroupId: first.saleGroupId ? String(first.saleGroupId) : groupId,
+      amount: fromPaise(amountPaise),
+      taxableAmount: fromPaise(taxablePaise),
+      gstAmount: fromPaise(gstPaise),
+      discountAmount: fromPaise(discountPaise),
+      units: lines.reduce((total, line) => total + Number(line.units ?? 0), 0),
+      lineCount: lines.length,
+      notes: first.notes || "",
+      proofUrl: first.proofUrl || "",
+      actorName: actor?.name || "Someone",
+      actorRole: normalizeRole(actor?.role),
+      soldAt: first.soldAt ? new Date(first.soldAt).toISOString() : "",
+      invoiceId: invoice?.id ?? null,
+      invoiceNumber: invoice?.number ?? null,
+      lines: lines.map((line) => {
+        const item = line.itemId ? itemMap.get(String(line.itemId)) : null;
+        const catalogPaise = Number(line.catalogUnitBasePaise ?? line.unitBasePricePaise ?? 0);
+        return {
+          id: idString(line._id),
+          sku: line.sku || item?.sku || "",
+          name: item?.name || (line.sku ? `SKU ${line.sku}` : "General sale"),
+          hsn: line.hsn || "",
+          units: Number(line.units ?? 0),
+          catalogUnitPrice: fromPaise(catalogPaise),
+          unitPrice: fromPaise(Number(line.unitBasePricePaise ?? catalogPaise)),
+          discountAmount: Number(line.discountAmount ?? 0),
+          gstRate: Number(line.gstRate ?? 0),
+          gstTreatment: line.gstTreatment === "none" ? "none" : "included",
+          taxableAmount: Number(line.taxableAmount ?? line.amount ?? 0),
+          gstAmount: Number(line.gstAmount ?? 0),
+          amount: Number(line.amount ?? 0),
+        };
+      }),
+    };
+  });
+  const byDate = new Map<string, typeof saleGroups>();
+  for (const group of saleGroups) {
+    const key = group.soldAt ? istDateKey(new Date(group.soldAt)) : "unknown";
+    const list = byDate.get(key) ?? [];
+    list.push(group);
+    byDate.set(key, list);
+  }
+  const days = [...byDate.entries()].map(([dateKey, dayGroups]) => {
+    const lines = dayGroups.flatMap((group) => group.lines);
+    const invoices = dayGroups.filter((group) => group.invoiceId);
+    const actors = [...new Set(dayGroups.map((group) => group.actorName))];
+    return {
+      id: dateKey,
+      dateKey,
+      soldAt: dayGroups[0]?.soldAt ?? "",
+      amount: fromPaise(dayGroups.reduce((total, group) => total + toPaise(group.amount), 0)),
+      taxableAmount: fromPaise(dayGroups.reduce((total, group) => total + toPaise(group.taxableAmount), 0)),
+      gstAmount: fromPaise(dayGroups.reduce((total, group) => total + toPaise(group.gstAmount), 0)),
+      discountAmount: fromPaise(dayGroups.reduce((total, group) => total + toPaise(group.discountAmount), 0)),
+      units: dayGroups.reduce((total, group) => total + group.units, 0),
+      lineCount: lines.length,
+      saleCount: dayGroups.length,
+      actorName: actors.join(", "),
+      invoiceId: invoices.length === 1 ? invoices[0].invoiceId : null,
+      invoiceNumber: invoices.length === 1 ? invoices[0].invoiceNumber : null,
+      groups: dayGroups,
+      lines,
+    };
+  });
+  const total = days.length;
+  const pageCount = Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE));
+  const entries = days.slice((page - 1) * HISTORY_PAGE_SIZE, page * HISTORY_PAGE_SIZE);
   return {
     restricted: clampPeriodForRole({ kind: "all" }, opts.role).kind === "month",
     period: periodKey(period),
@@ -494,24 +608,10 @@ export async function listClientSales(
     page,
     pageSize: HISTORY_PAGE_SIZE,
     total,
-    pageCount: Math.max(1, Math.ceil(total / HISTORY_PAGE_SIZE)),
+    pageCount,
     /** Sum of every sale in the period, not just the current page. */
     periodTotal: Number(sum[0]?.total ?? 0),
-    entries: rows.map((row) => {
-      const actor = people.get(String(row.userId));
-      return {
-        id: idString(row._id),
-        amount: Number(row.amount ?? 0),
-        units: Number(row.units ?? 0),
-        sku: row.sku || "",
-        source: row.source === "admin_stock" ? "admin_stock" : "client_stock",
-        notes: row.notes || "",
-        proofUrl: row.proofUrl || "",
-        actorName: actor?.name || "Someone",
-        actorRole: normalizeRole(actor?.role),
-        soldAt: row.soldAt ? new Date(row.soldAt).toISOString() : "",
-      };
-    }),
+    entries,
   };
 }
 

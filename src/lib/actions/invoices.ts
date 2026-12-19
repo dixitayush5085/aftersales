@@ -11,12 +11,13 @@ import { computeInvoice, financialYearLabel, invoiceNumberError, resolveInvoiceP
 import { assertCanAccessClient, requireUser } from "@/lib/rbac";
 import { Client } from "@/models/client";
 import { Payment } from "@/models/payment";
-import { Counter } from "@/models/ops";
+import { Counter, SaleLog } from "@/models/ops";
 import { BillingSettings, Invoice } from "@/models/billing";
 import { GST_RATE_OPTIONS } from "@/types";
 
 export type IssueInvoiceInput = {
   paymentId?: string | null;
+  saleGroupId?: string | null;
   recipient: {
     clientName: string;
     brandOrCompanyName?: string;
@@ -97,6 +98,7 @@ export async function issueInvoice(clientId: string, input: IssueInvoiceInput) {
   if (!name) throw new Error("Client name is required");
   const brand = (input.recipient?.brandOrCompanyName || "").trim();
   const address = (input.recipient?.billingAddress || "").trim();
+  if (!address) throw new Error("Billing address is required");
   const gstin = normalizeGstin(input.recipient?.recipientGstin);
   if (gstin) {
     const err = gstinError(gstin);
@@ -129,8 +131,6 @@ export async function issueInvoice(clientId: string, input: IssueInvoiceInput) {
   const isInterState = settings.stateCode !== posCode;
   const calc = computeInvoice({ items, gstRate, isInterState, roundOff: true });
   if (calc.grandTotal <= 0) throw new Error("Invoice total must be more than zero");
-  // Rule 46 asks for the recipient's details on registered or high-value supplies.
-  if ((gstin || calc.grandTotal >= 50_000) && !address) throw new Error("Billing address is required for GST-registered clients and invoices of ₹50,000 or more");
 
   // --- payment link
   let paymentId: Types.ObjectId | null = null;
@@ -141,6 +141,21 @@ export async function issueInvoice(clientId: string, input: IssueInvoiceInput) {
     if (payment.voidedAt) throw new Error("A voided payment cannot be invoiced");
     paymentId = new Types.ObjectId(input.paymentId);
     if (await Invoice.exists({ paymentId, status: "ISSUED" })) throw new Error("This payment already has an active invoice. Void it first to issue a new one");
+  }
+
+  let saleGroupId: Types.ObjectId | null = null;
+  if (input.saleGroupId) {
+    if (!Types.ObjectId.isValid(input.saleGroupId)) throw new Error("Sale not found");
+    const sale = await SaleLog.findOne({
+      clientId,
+      voidedAt: null,
+      $or: [{ saleGroupId: input.saleGroupId }, { _id: input.saleGroupId }],
+    })
+      .select("_id saleGroupId")
+      .lean();
+    if (!sale) throw new Error("Sale not found");
+    saleGroupId = new Types.ObjectId(String(sale.saleGroupId || sale._id));
+    if (await Invoice.exists({ saleGroupId, status: "ISSUED" })) throw new Error("This sale already has an active invoice. Void it first to issue a new one");
   }
 
   const now = new Date();
@@ -154,6 +169,7 @@ export async function issueInvoice(clientId: string, input: IssueInvoiceInput) {
       sequence: alloc.seq,
       clientId,
       paymentId,
+      saleGroupId,
       status: "ISSUED",
       invoiceDate: now,
       supplier: { ...supplierRest, bankDetails },
@@ -187,7 +203,7 @@ export async function issueInvoice(clientId: string, input: IssueInvoiceInput) {
   } catch (error) {
     // Give the number back (only if nobody took the next one) so the series stays consecutive.
     await Counter.updateOne({ _id: alloc.counterId, seq: alloc.seq }, { $inc: { seq: -1 } });
-    if ((error as { code?: number }).code === 11000) throw new Error("This payment already has an active invoice");
+    if ((error as { code?: number }).code === 11000) throw new Error("This payment or sale already has an active invoice");
     throw error;
   }
 

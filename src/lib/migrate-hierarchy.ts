@@ -1,5 +1,5 @@
 import type { Db } from "mongodb";
-import { normalizeTrack } from "@/lib/tracks";
+import { legacyNormalizeTrack } from "@/lib/tracks";
 
 const V2_FLAG = "hierarchy-v2";
 const V3_FLAG = "hierarchy-v3";
@@ -224,9 +224,9 @@ async function applyV3(db: Db) {
 
 /**
  * tracks-v1: give every client a canonical `track` derived from its stored `planType`
- * (same rules as `normalizeTrack`). `planType` is left untouched. Users get an explicit
- * `track: null` (all tracks). Only documents with no `track` are touched, so re-runs and
- * values set later by Admin are safe.
+ * using the historical substring rules (`legacyNormalizeTrack`). `planType` is left
+ * untouched. Users get an explicit `track: null` (all tracks). Only documents with
+ * no `track` are touched, so re-runs and values set later by Admin are safe.
  */
 async function applyTracks(db: Db) {
   const clients = await pickCollection(db, ["clients"]);
@@ -234,7 +234,7 @@ async function applyTracks(db: Db) {
 
   const plans = (await clients.distinct("planType", { track: { $exists: false } })) as (string | null)[];
   for (const plan of plans) {
-    const track = normalizeTrack(plan);
+    const track = legacyNormalizeTrack(plan);
     const filter = plan == null ? { track: { $exists: false }, planType: null } : { track: { $exists: false }, planType: plan };
     await clients.updateMany(filter, { $set: { track } });
   }

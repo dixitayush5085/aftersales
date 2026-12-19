@@ -67,10 +67,13 @@ export async function visibleUserIds(user: SessionUser): Promise<string[] | "all
   }
 
   await dbConnect();
-  const team = await User.find({ role: "ACCOUNT_SPECIALIST", managerId: user.id })
-    .select("_id")
-    .lean();
-  return [user.id, ...team.map((t) => String(t._id))];
+  const team = await User.find({ managerId: user.id }).select("_id role").lean();
+  return [
+    user.id,
+    ...team
+      .filter((t) => normalizeRole(String(t.role)) === "ACCOUNT_SPECIALIST")
+      .map((t) => String(t._id)),
+  ];
 }
 
 /** Account Specialists this user is allowed to assign. Caller must already have assignClients. */
@@ -79,10 +82,10 @@ export async function assignableSpecialistIds(user: SessionUser): Promise<string
   if (user.role !== "MANAGER") return [];
 
   await dbConnect();
-  const team = await User.find({ role: "ACCOUNT_SPECIALIST", isActive: true, managerId: user.id })
-    .select("_id")
-    .lean();
-  return team.map((t) => String(t._id));
+  const team = await User.find({ isActive: true, managerId: user.id }).select("_id role").lean();
+  return team
+    .filter((t) => normalizeRole(String(t.role)) === "ACCOUNT_SPECIALIST")
+    .map((t) => String(t._id));
 }
 
 /**

@@ -1,14 +1,15 @@
 "use client";
 
-import { useEffect, useState } from "react";
+import { useSyncExternalStore } from "react";
 import { formatDate, formatRelative } from "@/lib/format";
 
+const subscribe = () => () => {};
+
 export function RelativeTime({ iso }: { iso: string | Date | null | undefined }) {
-  const [text, setText] = useState(() => formatDate(iso));
-
-  useEffect(() => {
-    setText(formatRelative(iso) || formatDate(iso));
-  }, [iso]);
-
+  const text = useSyncExternalStore(
+    subscribe,
+    () => formatRelative(iso) || formatDate(iso),
+    () => formatDate(iso),
+  );
   return <span suppressHydrationWarning>{text}</span>;
 }

@@ -9,7 +9,7 @@ import { formatInr } from "@/lib/format";
 import { linePricing } from "@/lib/inventory-math";
 import { toPaise } from "@/lib/payments-math";
 import { clientProofUrl } from "@/lib/proof";
-import { nextSku } from "@/lib/sku";
+import { assertUniqueSkuName, nextSku } from "@/lib/sku";
 import { isTrack, trackOf } from "@/lib/tracks";
 import { assertCanAccessClient, requireUser, type SessionUser } from "@/lib/rbac";
 import { Client } from "@/models/client";
@@ -29,6 +29,11 @@ async function requireStockWriter(): Promise<SessionUser> {
     throw new Error("Only Admin or Manager can change company stock");
   }
   return user;
+}
+
+async function requireItemWriter(item: { pool?: string | null }): Promise<SessionUser> {
+  if (item.pool === "admin") return requireStockWriter();
+  return requireAdmin();
 }
 
 function refresh(clientId: string | null | undefined) {
@@ -87,6 +92,7 @@ export async function createStockItem(
 
   const client = await Client.findById(clientId).select("track planType lifecycleStatus").lean();
   if (!client || client.lifecycleStatus !== "active") throw new Error("Client not found");
+  await assertUniqueSkuName(fields.name, { pool: "client", clientId });
   const track = isTrack(data.track) ? data.track : trackOf(client);
 
   const lot = await InventoryLot.create({
@@ -135,11 +141,16 @@ export async function createStockItem(
 }
 
 export async function updateStockItem(itemId: string, data: ItemFields) {
-  const user = await requireAdmin();
   await dbConnect();
   const fields = parseFields(data);
-  const item = await InventoryItem.findById(itemId).select("clientId sku").lean();
+  const item = await InventoryItem.findById(itemId).select("clientId sku pool").lean();
   if (!item) throw new Error("SKU not found");
+  const user = await requireItemWriter(item);
+  await assertUniqueSkuName(fields.name, {
+    pool: item.pool === "admin" ? "admin" : "client",
+    clientId: item.clientId ? String(item.clientId) : null,
+    excludeId: itemId,
+  });
   await InventoryItem.updateOne(
     { _id: itemId },
     { $set: { ...fields, ...(isTrack(data.track) ? { track: data.track } : {}) } },
@@ -161,15 +172,18 @@ export async function updateStockItem(itemId: string, data: ItemFields) {
  * single conditional update, so on-hand can never go below zero.
  */
 export async function adjustStock(itemId: string, delta: number, note: string) {
-  const user = await requireAdmin();
   await dbConnect();
+  const current = await InventoryItem.findById(itemId).select("pool isActive").lean();
+  if (!current) throw new Error("SKU not found");
+  if (current.isActive === false) throw new Error("Restore this SKU before adjusting stock");
+  const user = await requireItemWriter(current);
   const change = Math.trunc(Number(delta));
   if (!Number.isFinite(change) || change === 0) throw new Error("Enter a non-zero whole number");
   const reason = (note || "").trim();
   if (!reason) throw new Error("Give a reason");
 
   const updated = await InventoryItem.findOneAndUpdate(
-    change > 0 ? { _id: itemId } : { _id: itemId, remaining: { $gte: -change } },
+    change > 0 ? { _id: itemId, isActive: { $ne: false } } : { _id: itemId, isActive: { $ne: false }, remaining: { $gte: -change } },
     {
       $inc: change > 0 ? { remaining: change, quantity: change } : { remaining: change },
       $set: { lastMovementAt: new Date() },
@@ -200,12 +214,16 @@ export async function adjustStock(itemId: string, delta: number, note: string) {
 
 /** Set on-hand to zero (keeps the SKU and all history). */
 export async function zeroOutStockItem(itemId: string, note: string) {
-  const user = await requireAdmin();
   await dbConnect();
+  const current = await InventoryItem.findById(itemId).select("pool isActive remaining").lean();
+  if (!current) throw new Error("SKU not found");
+  if (current.isActive === false) throw new Error("Restore this SKU before zeroing stock");
+  const user = await requireItemWriter(current);
   const reason = (note || "").trim();
   if (!reason) throw new Error("Give a reason");
+  if (Number(current.remaining ?? 0) <= 0) return;
   const before = await InventoryItem.findOneAndUpdate(
-    { _id: itemId },
+    { _id: itemId, isActive: { $ne: false } },
     { $set: { remaining: 0, lastMovementAt: new Date() } },
     { returnDocument: "before" },
   );
@@ -232,16 +250,20 @@ export async function zeroOutStockItem(itemId: string, note: string) {
 
 /** Archive hides a SKU from selling and from valuation. Nothing is deleted. */
 export async function setStockItemArchived(itemId: string, archived: boolean) {
-  const user = await requireAdmin();
   await dbConnect();
+  const current = await InventoryItem.findById(itemId).select("pool isActive clientId sku name remaining").lean();
+  if (!current) throw new Error("SKU not found");
+  const user = await requireItemWriter(current);
+  const alreadyArchived = current.isActive === false;
+  if (archived === alreadyArchived) return;
   const item = await InventoryItem.findOneAndUpdate(
-    { _id: itemId },
+    { _id: itemId, isActive: archived ? { $ne: false } : false },
     archived
       ? { $set: { isActive: false, archivedAt: new Date(), archivedById: new Types.ObjectId(user.id) } }
       : { $set: { isActive: true, archivedAt: null, archivedById: null, lastMovementAt: new Date() } },
     { returnDocument: "after" },
   );
-  if (!item) throw new Error("SKU not found");
+  if (!item) return;
   await StockMovement.create({
     itemId: item._id,
     clientId: item.clientId,
@@ -274,6 +296,7 @@ export async function createAdminStock(
   const user = await requireStockWriter();
   await dbConnect();
   const fields = parseFields(data);
+  await assertUniqueSkuName(fields.name, { pool: "admin" });
   const quantity = Number(data.quantity);
   if (!Number.isInteger(quantity) || quantity < 1) throw new Error("Quantity must be a whole number, at least 1");
   const receivedAt = data.receivedOn ? istDateToInstant(data.receivedOn) : new Date();
@@ -415,13 +438,20 @@ export async function recordAdminSaleToClient(data: {
         createdById: user.id,
       });
       const { sku, serial } = await nextSku();
+      let bookedName = item.name;
+      try {
+        await assertUniqueSkuName(bookedName, { pool: "client", clientId: data.clientId });
+      } catch {
+        bookedName = `${item.name} (${item.sku ?? sku})`;
+        await assertUniqueSkuName(bookedName, { pool: "client", clientId: data.clientId });
+      }
       const clientItem = await InventoryItem.create({
         lotId: lot._id,
         pool: "client",
         clientId: data.clientId,
         sku,
         skuNumber: serial,
-        name: item.name,
+        name: bookedName,
         hsn: item.hsn,
         gstRate: item.gstRate,
         basePricePaise: unitBasePaise,

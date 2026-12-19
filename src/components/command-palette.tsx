@@ -45,15 +45,7 @@ export function CommandPalette({ permissions }: { permissions: PermissionSet }) 
   }, []);
 
   useEffect(() => {
-    if (!open) {
-      setQ("");
-      setResults([]);
-    }
-  }, [open]);
-
-  useEffect(() => {
     if (!q.trim()) {
-      setResults([]);
       return;
     }
     const t = window.setTimeout(() => {
@@ -69,13 +61,25 @@ export function CommandPalette({ permissions }: { permissions: PermissionSet }) 
     [permissions],
   );
 
-  const go = (href: string) => {
+  const close = () => {
     setOpen(false);
+    setQ("");
+    setResults([]);
+  };
+
+  const go = (href: string) => {
+    close();
     router.push(href);
   };
 
   return (
-    <Dialog open={open} onOpenChange={setOpen}>
+    <Dialog
+      open={open}
+      onOpenChange={(next) => {
+        if (!next) close();
+        else setOpen(true);
+      }}
+    >
       <DialogContent className="gap-3 p-3 sm:max-w-lg">
         <DialogTitle className="sr-only">Jump to</DialogTitle>
         <div className="flex items-center gap-2 rounded-lg border bg-background px-3">

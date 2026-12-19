@@ -41,6 +41,7 @@ export function summarizePayments(total: number, payments: PaymentLike[]) {
   const paidPaise = live.reduce((sum, p) => sum + toPaise(p.amount), 0);
   const gstPaise = live.reduce((sum, p) => sum + toPaise(p.gstAmount ?? 0), 0);
   const taxablePaise = live.reduce((sum, p) => sum + toPaise(p.taxableAmount ?? p.amount), 0);
+  // Pending is always plan/contract minus live payments, never below zero.
   const pendingPaise = Math.max(0, totalPaise - paidPaise);
   const overpaidPaise = Math.max(0, paidPaise - totalPaise);
   return {

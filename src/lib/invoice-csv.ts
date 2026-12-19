@@ -15,12 +15,16 @@ export type CsvInvoice = {
   placeOfSupply: string;
   reverseCharge: boolean;
   gstRate: number;
+  gstTreatment: string;
   taxable: number;
   cgst: number;
   sgst: number;
   igst: number;
   roundOff: number;
   total: number;
+  amountReceived: number;
+  balanceDue: number;
+  paymentStatus: string;
   voidReason: string;
 };
 
@@ -35,12 +39,16 @@ export const INVOICE_CSV_HEADERS = [
   "Place of Supply",
   "Reverse Charge",
   "GST Rate %",
+  "GST Treatment",
   "Taxable Value",
   "CGST",
   "SGST",
   "IGST",
   "Round Off",
   "Invoice Value",
+  "Amount Received",
+  "Balance Due",
+  "Payment Status",
   "Void Reason",
 ];
 
@@ -58,12 +66,16 @@ export function invoicesToCsv(rows: CsvInvoice[]) {
         r.placeOfSupply,
         r.reverseCharge ? "Y" : "N",
         r.gstRate,
+        r.gstTreatment,
         r.taxable.toFixed(2),
         r.cgst.toFixed(2),
         r.sgst.toFixed(2),
         r.igst.toFixed(2),
         r.roundOff.toFixed(2),
         r.total.toFixed(2),
+        r.amountReceived.toFixed(2),
+        r.balanceDue.toFixed(2),
+        r.paymentStatus,
         r.voidReason,
       ]
         .map(cell)

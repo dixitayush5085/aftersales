@@ -116,6 +116,7 @@ export function normalizeRole(role: string | null | undefined): Role {
     return role;
   }
   if (role === "SUPER_MANAGER") return "MANAGER";
+  if (role === "TEAM_LEAD" || role === "TEAM_MEMBER") return "ACCOUNT_SPECIALIST";
   return "ACCOUNT_SPECIALIST";
 }
 

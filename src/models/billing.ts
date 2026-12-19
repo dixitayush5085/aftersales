@@ -95,6 +95,7 @@ const InvoiceSchema = new Schema(
     sequence: { type: Number, required: true },
     clientId: { type: Schema.Types.ObjectId, ref: "Client", required: true, index: true },
     paymentId: { type: Schema.Types.ObjectId, ref: "Payment", default: null },
+    saleGroupId: { type: Schema.Types.ObjectId, default: null },
     status: { type: String, enum: ["ISSUED", "VOID"], default: "ISSUED" },
     invoiceDate: { type: Date, required: true },
     supplier: { type: SupplierSchema, required: true },
@@ -132,6 +133,10 @@ InvoiceSchema.index({ financialYear: 1, sequence: 1 }, { unique: true });
 InvoiceSchema.index(
   { paymentId: 1 },
   { unique: true, partialFilterExpression: { paymentId: { $type: "objectId" }, status: "ISSUED" } },
+);
+InvoiceSchema.index(
+  { saleGroupId: 1 },
+  { unique: true, partialFilterExpression: { saleGroupId: { $type: "objectId" }, status: "ISSUED" } },
 );
 
 export type InvoiceDoc = InferSchemaType<typeof InvoiceSchema> & { _id: mongoose.Types.ObjectId };

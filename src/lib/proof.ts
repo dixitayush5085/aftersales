@@ -9,3 +9,10 @@ export function clientProofUrl(clientId: string, proofUrl: string | undefined) {
   }
   return url;
 }
+
+/** Manual sales and payments must attach a proof file. LMS opening payments skip this. */
+export function requireClientProof(clientId: string, proofUrl: string | undefined) {
+  const url = clientProofUrl(clientId, proofUrl);
+  if (!url) throw new Error("Payment proof is required");
+  return url;
+}

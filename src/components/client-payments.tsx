@@ -86,7 +86,12 @@ export function ClientPayments({
           </Stat>
         )}
         <Stat label="Pending" value={formatInr(summary.pending)}>
-          <PaymentStatusBadge status={summary.status} />
+          <PaymentStatusBadge status={summary.status} pending={summary.pending} />
+          {summary.status === "partial" || summary.status === "unpaid" ? (
+            <p className="text-xs font-medium text-warning">
+              {summary.status === "partial" ? "Partly paid" : "Unpaid"} · balance still due
+            </p>
+          ) : null}
         </Stat>
         <Stat label={`Collected in ${data.periodLabel}`} value={formatInr(data.periodCollected)}>
           <p className="text-xs text-muted-foreground">
@@ -124,15 +129,28 @@ export function ClientPayments({
           ) : (
             invoices.map((inv) => (
               <div key={inv.id} className="flex flex-wrap items-center justify-between gap-2 rounded-xl border bg-background/70 px-3 py-2 text-sm">
-                <Link href={`/invoices/${inv.id}`} className={`font-medium text-primary ${inv.status === "VOID" ? "line-through opacity-60" : ""}`}>
-                  {inv.number}
-                </Link>
+                <span className="flex items-center gap-2">
+                  <Link href={`/invoices/${inv.id}`} className={`font-medium text-primary ${inv.status === "VOID" ? "line-through opacity-60" : ""}`}>
+                    View Invoice {inv.number}
+                  </Link>
+                  {inv.status === "ISSUED" ? (
+                    <Link href={`/invoices/${inv.id}?print=1`} className="text-xs font-medium text-primary">
+                      Download PDF
+                    </Link>
+                  ) : null}
+                </span>
                 <span className="text-xs text-muted-foreground">
                   {formatDate(inv.invoiceDate)} · {inv.supplyType}
                   {inv.paymentId ? " · against payment" : ""}
                 </span>
                 <span className="flex items-center gap-2 tabular-nums">
                   {formatInr(inv.grandTotal)}
+                  {inv.gstRate === 0 ? <Badge variant="muted">No GST</Badge> : <Badge variant="info">GST {inv.gstRate}%</Badge>}
+                  {inv.status === "ISSUED" ? (
+                    <Badge variant={inv.balanceDue > 0 ? "warning" : "success"}>
+                      {inv.balanceDue > 0 ? `Due ${formatInr(inv.balanceDue)}` : "Paid"}
+                    </Badge>
+                  ) : null}
                   <Badge variant={inv.status === "ISSUED" ? "success" : "destructive"}>{inv.status === "ISSUED" ? "Issued" : "Void"}</Badge>
                 </span>
               </div>
@@ -153,20 +171,21 @@ export function ClientPayments({
               action={(formData) => {
                 start(async () => {
                   try {
-                    let proofUrl = "";
                     const file = formData.get("proof");
-                    if (file instanceof File && file.size) {
-                      const upload = new FormData();
-                      upload.set("clientId", clientId);
-                      upload.set("file", file);
-                      const res = await fetch("/api/uploads", { method: "POST", body: upload });
-                      const body = (await res.json()) as { url?: string; error?: string };
-                      if (!res.ok || !body.url) {
-                        toast.error(body.error || "Upload failed");
-                        return;
-                      }
-                      proofUrl = body.url;
+                    if (!(file instanceof File) || !file.size) {
+                      toast.error("Payment proof is required");
+                      return;
                     }
+                    const upload = new FormData();
+                    upload.set("clientId", clientId);
+                    upload.set("file", file);
+                    const res = await fetch("/api/uploads", { method: "POST", body: upload });
+                    const body = (await res.json()) as { url?: string; error?: string };
+                    if (!res.ok || !body.url) {
+                      toast.error(body.error || "Upload failed");
+                      return;
+                    }
+                    const proofUrl = body.url;
                     await recordPayment(clientId, {
                       amount: Number(amount),
                       paidOn: String(formData.get("paidOn") ?? ""),
@@ -265,11 +284,14 @@ export function ClientPayments({
                   Taxable {formatInr(preview.taxable)} + GST {formatInr(preview.gst)}
                 </p>
               ) : null}
-              <Input name="reference" placeholder="Reference / UTR (optional)" />
+              <div className="space-y-1">
+                <Label>Transaction ID</Label>
+                <Input name="reference" placeholder="UPI, bank, cheque, or cash receipt ID" />
+              </div>
               <Input name="notes" placeholder="Note, e.g. installment 2 of 3" />
               <div className="space-y-1">
-                <Label>Proof</Label>
-                <Input name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" />
+                <Label>Payment proof</Label>
+                <Input name="proof" type="file" accept="image/jpeg,image/png,image/webp,application/pdf" required />
               </div>
               <Button type="submit" size="sm" disabled={pending}>
                 {pending ? "Saving…" : "Record payment"}
@@ -309,7 +331,7 @@ export function ClientPayments({
                       entry.gstAmount > 0
                         ? `Taxable ${formatInr(entry.taxableAmount)} + GST ${entry.gstRate}% ${formatInr(entry.gstAmount)}`
                         : "No GST",
-                      entry.reference ? `Ref ${entry.reference}` : "",
+                      entry.reference ? `Transaction ID ${entry.reference}` : "",
                       `by ${entry.recordedBy}`,
                     ]
                       .filter(Boolean)
@@ -331,9 +353,14 @@ export function ClientPayments({
                       const active = invoices.find((i) => i.paymentId === entry.id && i.status === "ISSUED");
                       if (active) {
                         return (
-                          <Link href={`/invoices/${active.id}`} className="text-xs font-medium text-primary">
-                            Invoice {active.number}
-                          </Link>
+                          <>
+                            <Link href={`/invoices/${active.id}`} className="text-xs font-medium text-primary">
+                              View Invoice {active.number}
+                            </Link>
+                            <Link href={`/invoices/${active.id}?print=1`} className="text-xs font-medium text-primary">
+                              Download PDF
+                            </Link>
+                          </>
                         );
                       }
                       if (!invoiceCtx.canIssue || entry.voided) return null;
