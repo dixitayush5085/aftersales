@@ -302,7 +302,9 @@ export async function revealSellerPassword(accountId: string) {
  * Log a sale. With `itemId` the sale is priced from, and deducted from, company stock:
  *  - stock is taken with ONE conditional update (`pool: admin`, active, `remaining >= units`)
  *    so concurrent sales can never push it negative or oversell;
- *  - `amount` defaults to the SKU's GST-inclusive line total but may be overridden;
+ *  - SKU unit price is always the catalog `basePrice`; client-submitted `unitPrice` is not trusted;
+ *  - Account Specialists who submit a different SKU price are rejected;
+ *  - discounts apply to the sale line only and never write back to inventory;
  *  - if saving the sale then fails, the units are put back.
  *  The client's own inventory is not changed.
  * Without `itemId` it is a manual log (free-text SKU, no stock effect).
@@ -313,7 +315,7 @@ export async function logClientSale(
     amount?: number;
     units: number;
     itemId?: string;
-    /** Rupees per unit, excluding GST, when selling a stock item. */
+    /** Ignored for SKU lines. Catalog base price is used instead. */
     unitPrice?: number;
     sku?: string;
     gstTreatment?: "included" | "none";
@@ -351,7 +353,17 @@ export async function logClientSale(
       actorId: user.id,
       kind: "sale",
       message: `Logged sale ${formatQuiet(recorded.amount)} · ${recorded.units} × ${recorded.sku || recorded.name}`,
+      meta: { saleGroupId: recorded.saleGroupId, role: user.role },
     });
+    if (recorded.discountAmount > 0) {
+      await logClientActivity({
+        clientId,
+        actorId: user.id,
+        kind: "sale",
+        message: `Applied discount ${formatQuiet(recorded.discountAmount)} on this sale. Catalog price and purchase cost were left unchanged.`,
+        meta: { saleGroupId: recorded.saleGroupId, discountAmount: recorded.discountAmount, role: user.role },
+      });
+    }
     refreshClient(clientId);
     revalidatePath("/");
     revalidatePath("/inventory");

@@ -1,13 +1,14 @@
 import { Types } from "mongoose";
-import { linePricing } from "@/lib/inventory-math";
+import { lineDiscountPaise, linePricing, lockedCatalogUnitPaise } from "@/lib/inventory-math";
 import { fromPaise, round2, toPaise } from "@/lib/payments-math";
 import { InventoryItem, SaleLog, StockMovement } from "@/models/ops";
 import { User } from "@/models/user";
+import { normalizeRole, type Role } from "@/types";
 
 export type SaleLineInput = {
   itemId?: string;
   units?: number;
-  /** Rupees per unit, excluding GST. Omit to use the catalog base price. */
+  /** Ignored for SKU lines. The catalog base price is always used. */
   unitPrice?: number;
   /** Line discount in rupees, applied after unit price × units. Does not change the SKU base price. */
   discount?: number;
@@ -38,14 +39,14 @@ type Claimed = {
 };
 
 function discountPaiseOf(line: SaleLineInput, grossPaise: number) {
-  const discount = Number(line.discount ?? 0);
-  if (!Number.isFinite(discount) || discount < 0) throw new Error("Discount cannot be negative");
-  const paise = toPaise(discount);
-  if (paise > grossPaise) throw new Error("Discount cannot exceed the line amount");
-  return paise;
+  return lineDiscountPaise(grossPaise, Number(line.discount ?? 0), "amount");
 }
 
-async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { general: true; amount: number; units: number; discount: number; gstTreatment: "included" | "none" }> {
+async function claimLine(
+  line: SaleLineInput,
+  now: Date,
+  actorRole: Role,
+): Promise<Claimed | { general: true; amount: number; units: number; discount: number; gstTreatment: "included" | "none" }> {
   if (!line.itemId) {
     const gross = round2(Number(line.amount) || 0);
     if (!(gross > 0)) throw new Error("Sale amount is required");
@@ -71,35 +72,35 @@ async function claimLine(line: SaleLineInput, now: Date): Promise<Claimed | { ge
     throw new Error(`Only ${current.remaining} in stock for ${current.sku ?? "this item"}`);
   }
 
-  let unitBasePaise = item.basePricePaise;
-  if (line.unitPrice != null && String(line.unitPrice) !== "") {
-    const price = Number(line.unitPrice);
-    if (!Number.isFinite(price) || price < 0) throw new Error("Enter a unit price");
-    unitBasePaise = toPaise(price);
+  try {
+    const unitBasePaise = lockedCatalogUnitPaise(item.basePricePaise, line.unitPrice, actorRole);
+    const gstTreatment = line.gstTreatment === "none" ? "none" : "included";
+    const gstRate = gstTreatment === "none" ? 0 : Number(item.gstRate ?? 0);
+    const discountPaise = discountPaiseOf(line, unitBasePaise * units);
+    const pricing = linePricing(unitBasePaise, gstRate, units, discountPaise);
+    if (pricing.total <= 0) throw new Error("Sale amount is required");
+    return {
+      item: {
+        _id: item._id,
+        sku: item.sku,
+        name: item.name,
+        hsn: item.hsn,
+        gstRate: Number(item.gstRate ?? 0),
+        basePricePaise: item.basePricePaise,
+        remaining: item.remaining,
+      },
+      units,
+      unitBasePaise,
+      catalogUnitBasePaise: item.basePricePaise,
+      discountPaise,
+      gstRate,
+      gstTreatment,
+      pricing,
+    };
+  } catch (error) {
+    await InventoryItem.updateOne({ _id: item._id }, { $inc: { remaining: units } });
+    throw error;
   }
-  const gstTreatment = line.gstTreatment === "none" ? "none" : "included";
-  const gstRate = gstTreatment === "none" ? 0 : Number(item.gstRate ?? 0);
-  const discountPaise = discountPaiseOf(line, unitBasePaise * units);
-  const pricing = linePricing(unitBasePaise, gstRate, units, discountPaise);
-  if (pricing.total <= 0) throw new Error("Sale amount is required");
-  return {
-    item: {
-      _id: item._id,
-      sku: item.sku,
-      name: item.name,
-      hsn: item.hsn,
-      gstRate: Number(item.gstRate ?? 0),
-      basePricePaise: item.basePricePaise,
-      remaining: item.remaining,
-    },
-    units,
-    unitBasePaise,
-    catalogUnitBasePaise: item.basePricePaise,
-    discountPaise,
-    gstRate,
-    gstTreatment,
-    pricing,
-  };
 }
 
 async function release(claimed: Claimed) {
@@ -119,15 +120,16 @@ export async function recordSaleLines(input: {
   now: Date;
 }) {
   if (!input.lines.length) throw new Error("Add at least one line");
-  const actor = await User.findById(input.actorId).select("managerId").lean();
+  const actor = await User.findById(input.actorId).select("managerId role").lean();
   const managerId = actor?.managerId ?? null;
+  const actorRole = normalizeRole(String(actor?.role ?? "ACCOUNT_SPECIALIST"));
   const saleGroupId = new Types.ObjectId();
   const taken: Claimed[] = [];
   const prepared: Array<Claimed | { general: true; amount: number; units: number; discount: number; gstTreatment: "included" | "none" }> = [];
 
   try {
     for (const line of input.lines) {
-      const result = await claimLine(line, input.now);
+      const result = await claimLine(line, input.now, actorRole);
       prepared.push(result);
       if (!("general" in result)) taken.push(result);
     }
@@ -203,12 +205,16 @@ export async function recordSaleLines(input: {
 
   const amount = round2(prepared.reduce((sum, row) => sum + ("general" in row ? row.amount : row.pricing.total), 0));
   const units = prepared.reduce((sum, row) => sum + ("general" in row ? row.units : row.units), 0);
+  const discountAmount = round2(
+    prepared.reduce((sum, row) => sum + ("general" in row ? row.discount : row.pricing.discount), 0),
+  );
   const first = prepared.find((row) => !("general" in row)) as Claimed | undefined;
   return {
     saleGroupId: String(saleGroupId),
     saleId: ids[0],
     amount,
     units,
+    discountAmount,
     sku: first?.item.sku ?? "",
     name: first?.item.name ?? "",
     remaining: first?.item.remaining ?? 0,

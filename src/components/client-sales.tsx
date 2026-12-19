@@ -13,8 +13,9 @@ import { formatDate, formatInr } from "@/lib/format";
 import { ROLE_LABELS } from "@/types";
 import type { listClientSales } from "@/lib/queries/clients";
 import type { SellableItem } from "@/lib/queries/inventory";
-import { linePricing } from "@/lib/inventory-math";
-import { toPaise } from "@/lib/payments-math";
+import { lineDiscountPaise, linePricing } from "@/lib/inventory-math";
+import { fromPaise, toPaise } from "@/lib/payments-math";
+import type { Role } from "@/types";
 import { SideDrawer } from "@/components/side-drawer";
 import { InvoiceDialog, type InvoiceContext } from "@/components/invoice-dialog";
 
@@ -28,6 +29,7 @@ type Draft = {
   units: string;
   priceText: string;
   discountText: string;
+  discountMode: "amount" | "percent";
   gstOn: boolean;
 };
 
@@ -37,6 +39,7 @@ const blank = (): Draft => ({
   units: "",
   priceText: "",
   discountText: "0",
+  discountMode: "amount",
   gstOn: true,
 });
 const selectClass = "flex h-10 w-full rounded-lg border border-input bg-card px-3 text-sm";
@@ -46,11 +49,13 @@ export function ClientSales({
   sales,
   items = [],
   invoiceCtx,
+  role,
 }: {
   clientId: string;
   sales: Sales;
   items?: SellableItem[];
   invoiceCtx: InvoiceContext;
+  role: Role;
 }) {
   const router = useRouter();
   const [pending, start] = useTransition();
@@ -61,20 +66,26 @@ export function ClientSales({
     () =>
       lines.map((line) => {
         const item = items.find((entry) => entry.id === line.itemId) ?? null;
-        const priceValue = line.priceText !== "" ? line.priceText : item ? String(item.basePrice) : "";
+        const priceValue = item ? String(item.basePrice) : line.priceText;
         const qty = Number(line.units);
         const unitRupees = Number(priceValue);
         const discount = Number(line.discountText || 0);
-        const discountPaise = toPaise(Number.isFinite(discount) ? Math.max(0, discount) : 0);
         const rate = item && line.gstOn ? item.gstRate : 0;
+        const skuGrossPaise = item && Number.isInteger(qty) && qty > 0 ? toPaise(unitRupees) * qty : 0;
+        const generalGross = !item && Number(priceValue) > 0 ? Number(priceValue) : 0;
+        const grossPaise = item ? skuGrossPaise : toPaise(generalGross);
+        let discountPaise = 0;
+        let discountTooHigh = false;
+        try {
+          discountPaise = lineDiscountPaise(grossPaise, Number.isFinite(discount) ? discount : 0, line.discountMode);
+        } catch {
+          discountTooHigh = grossPaise > 0;
+        }
         const calc =
-          item && Number.isFinite(unitRupees) && unitRupees >= 0 && Number.isInteger(qty) && qty > 0
+          item && Number.isFinite(unitRupees) && unitRupees >= 0 && Number.isInteger(qty) && qty > 0 && !discountTooHigh
             ? linePricing(toPaise(unitRupees), rate, qty, discountPaise)
             : null;
-        const generalGross = !item && Number(priceValue) > 0 ? Number(priceValue) : 0;
-        const generalDiscount = !item ? Math.max(0, Number.isFinite(discount) ? discount : 0) : 0;
-        const general = Math.max(0, Math.round((generalGross - generalDiscount) * 100) / 100);
-        const grossPaise = item && Number.isInteger(qty) && qty > 0 ? toPaise(unitRupees) * qty : toPaise(generalGross);
+        const general = Math.max(0, fromPaise(Math.max(0, toPaise(generalGross) - discountPaise)));
         return {
           line,
           item,
@@ -83,8 +94,9 @@ export function ClientSales({
           calc,
           general,
           generalGross,
+          discountRupees: fromPaise(discountPaise),
           over: Boolean(item && qty > item.remaining),
-          discountTooHigh: discountPaise > grossPaise && grossPaise > 0,
+          discountTooHigh,
         };
       }),
     [lines, items],
@@ -130,13 +142,13 @@ export function ClientSales({
                         ? {
                             itemId: row.item.id,
                             units: row.qty,
-                            unitPrice: Number(row.priceValue),
-                            discount: Number(row.line.discountText || 0),
+                            unitPrice: row.item.basePrice,
+                            discount: row.discountRupees,
                             gstTreatment: row.line.gstOn ? "included" : "none",
                           }
                         : {
                             amount: row.generalGross,
-                            discount: Number(row.line.discountText || 0),
+                            discount: row.discountRupees,
                             units: Number.isInteger(row.qty) ? row.qty : 0,
                             gstTreatment: row.line.gstOn ? "included" : "none",
                           },
@@ -165,7 +177,11 @@ export function ClientSales({
                   <Label>Item</Label>
                   <select
                     value={row.line.itemId}
-                    onChange={(e) => patch(row.line.key, { itemId: e.target.value, priceText: "" })}
+                    onChange={(e) => {
+                      const nextId = e.target.value;
+                      const nextItem = items.find((entry) => entry.id === nextId);
+                      patch(row.line.key, { itemId: nextId, priceText: nextItem ? String(nextItem.basePrice) : "" });
+                    }}
                     className={selectClass}
                   >
                     <option value="">No SKU / General sale</option>
@@ -191,7 +207,12 @@ export function ClientSales({
                       step="0.01"
                       required
                       value={row.priceValue}
-                      onChange={(e) => patch(row.line.key, { priceText: e.target.value })}
+                      readOnly={Boolean(row.item)}
+                      disabled={Boolean(row.item) && role === "ACCOUNT_SPECIALIST"}
+                      onChange={(e) => {
+                        if (row.item) return;
+                        patch(row.line.key, { priceText: e.target.value });
+                      }}
                     />
                   </div>
                   <div className="space-y-1">
@@ -208,14 +229,25 @@ export function ClientSales({
                   </div>
                 </div>
                 <div className="space-y-1">
-                  <Label>Discount (₹)</Label>
-                  <Input
-                    type="number"
-                    min={0}
-                    step="0.01"
-                    value={row.line.discountText}
-                    onChange={(e) => patch(row.line.key, { discountText: e.target.value })}
-                  />
+                  <Label>Discount</Label>
+                  <div className="grid grid-cols-[1fr_88px] gap-2">
+                    <Input
+                      type="number"
+                      min={0}
+                      step="0.01"
+                      value={row.line.discountText}
+                      onChange={(e) => patch(row.line.key, { discountText: e.target.value })}
+                    />
+                    <select
+                      aria-label="Discount type"
+                      value={row.line.discountMode}
+                      onChange={(e) => patch(row.line.key, { discountMode: e.target.value === "percent" ? "percent" : "amount" })}
+                      className={selectClass}
+                    >
+                      <option value="amount">₹</option>
+                      <option value="percent">%</option>
+                    </select>
+                  </div>
                 </div>
                 <label className="flex items-center gap-2 text-sm">
                   <input

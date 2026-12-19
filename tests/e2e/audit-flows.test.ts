@@ -49,6 +49,7 @@ test("multi-line sale deducts stock, stores HSN and GST choice, and void restore
     hsn: "48191010",
     gstRate: 12,
     basePricePaise: 4500,
+    purchaseCostPaise: 2200,
     quantity: 10,
     remaining: 10,
     track: "all_platforms",
@@ -83,6 +84,7 @@ test("multi-line sale deducts stock, stores HSN and GST choice, and void restore
   assert.equal(sale.lines, 2);
   assert.equal((await InventoryItem.findById(box._id))?.remaining, 8);
   assert.equal((await InventoryItem.findById(box._id))?.basePricePaise, 4500);
+  assert.equal((await InventoryItem.findById(box._id))?.purchaseCostPaise, 2200);
   assert.equal((await InventoryItem.findById(tape._id))?.remaining, 3);
   const rows = await SaleLog.find({ saleGroupId: sale.saleGroupId }).lean();
   assert.equal(rows.length, 2);
@@ -93,6 +95,7 @@ test("multi-line sale deducts stock, stores HSN and GST choice, and void restore
   assert.equal(taxed?.gstTreatment, "included");
   assert.equal(taxed?.discountAmount, 10);
   assert.equal(taxed?.catalogUnitBasePaise, 4500);
+  assert.equal(taxed?.unitBasePricePaise, 4500);
   assert.ok((taxed?.gstAmount ?? 0) > 0);
   assert.equal(plain?.gstTreatment, "none");
   assert.equal(plain?.gstRate, 0);
@@ -119,6 +122,105 @@ test("multi-line sale deducts stock, stores HSN and GST choice, and void restore
   await StockMovement.deleteMany({ itemId: { $in: [box._id, tape._id] } });
   await SaleLog.deleteMany({ clientId: client._id });
   await InventoryItem.deleteMany({ _id: { $in: [box._id, tape._id] } });
+  await InventoryLot.deleteOne({ _id: lot._id });
+  await Client.deleteOne({ _id: client._id });
+  await User.deleteMany({ _id: { $in: [seller._id, manager._id] } });
+});
+
+test("specialist SKU sales keep catalog price and apply discounts only", async () => {
+  const { dbConnect } = await import("../../src/lib/db");
+  const { recordSaleLines, voidSaleGroup } = await import("../../src/lib/record-company-sale");
+  const { InventoryItem, InventoryLot, SaleLog, StockMovement } = await import("../../src/models/ops");
+  const { Client } = await import("../../src/models/client");
+  const { User } = await import("../../src/models/user");
+  await dbConnect();
+
+  const mark = `${MARK}-lock`;
+  const manager = await User.create({ name: mark, email: `${mark}@e2e.test`, role: "MANAGER", isActive: true });
+  const seller = await User.create({
+    name: `${mark}-am`,
+    email: `${mark}-am@e2e.test`,
+    role: "ACCOUNT_SPECIALIST",
+    isActive: true,
+    managerId: manager._id,
+    track: "all_platforms",
+  });
+  const client = await Client.create({
+    lmsLeadId: mark,
+    name: mark,
+    mobile: `7${String(Date.now()).slice(-9)}`,
+    trackingToken: mark,
+    track: "all_platforms",
+    salesAmount: 5000,
+  });
+  const lot = await InventoryLot.create({ clientId: null, purchasedAt: new Date(), notes: mark, amount: 0, createdById: seller._id });
+  const box = await InventoryItem.create({
+    lotId: lot._id,
+    pool: "admin",
+    sku: `${mark}-A`,
+    skuNumber: 8_100_000 + (Date.now() % 10_000),
+    name: `${mark} Box`,
+    hsn: "48191010",
+    gstRate: 12,
+    basePricePaise: 4500,
+    purchaseCostPaise: 1800,
+    quantity: 6,
+    remaining: 6,
+    track: "all_platforms",
+    isActive: true,
+  });
+
+  await assert.rejects(
+    () =>
+      recordSaleLines({
+        clientId: String(client._id),
+        actorId: String(seller._id),
+        notes: mark,
+        proofUrl: "",
+        now: new Date(),
+        lines: [{ itemId: String(box._id), units: 2, unitPrice: 1, gstTreatment: "included" }],
+      }),
+    /locked to the catalog price/,
+  );
+  assert.equal((await InventoryItem.findById(box._id))?.remaining, 6);
+  assert.equal((await InventoryItem.findById(box._id))?.basePricePaise, 4500);
+  assert.equal((await InventoryItem.findById(box._id))?.purchaseCostPaise, 1800);
+
+  const sale = await recordSaleLines({
+    clientId: String(client._id),
+    actorId: String(seller._id),
+    notes: mark,
+    proofUrl: "",
+    now: new Date(),
+    lines: [{ itemId: String(box._id), units: 2, unitPrice: 45, discount: 10, gstTreatment: "included" }],
+  });
+  const row = await SaleLog.findOne({ saleGroupId: sale.saleGroupId }).lean();
+  assert.equal(row?.unitBasePricePaise, 4500);
+  assert.equal(row?.catalogUnitBasePaise, 4500);
+  assert.equal(row?.discountAmount, 10);
+  assert.equal(row?.taxableAmount, 80);
+  assert.equal((await InventoryItem.findById(box._id))?.basePricePaise, 4500);
+  assert.equal((await InventoryItem.findById(box._id))?.purchaseCostPaise, 1800);
+  assert.equal(sale.discountAmount, 10);
+
+  await assert.rejects(
+    () =>
+      recordSaleLines({
+        clientId: String(client._id),
+        actorId: String(seller._id),
+        notes: mark,
+        proofUrl: "",
+        now: new Date(),
+        lines: [{ itemId: String(box._id), units: 1, discount: 50 }],
+      }),
+    /cannot exceed/,
+  );
+  assert.equal((await InventoryItem.findById(box._id))?.remaining, 4);
+
+  await voidSaleGroup(sale.saleGroupId, String(seller._id));
+  await StockMovement.deleteMany({ itemId: box._id });
+  await SaleLog.deleteMany({ clientId: client._id });
+  await InventoryItem.deleteOne({ _id: box._id });
   await InventoryLot.deleteOne({ _id: lot._id });
   await Client.deleteOne({ _id: client._id });
   await User.deleteMany({ _id: { $in: [seller._id, manager._id] } });

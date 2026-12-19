@@ -39,7 +39,7 @@ export default async function ClientSalesPage({
   return (
     <div className="space-y-4">
       <PeriodFilter basePath={base} period={period} locked={isPeriodRestricted(role)} />
-      <ClientSales clientId={id} sales={sales} items={items} invoiceCtx={invoiceCtx} />
+      <ClientSales clientId={id} sales={sales} items={items} invoiceCtx={invoiceCtx} role={role} />
       <Pagination
         page={sales.page}
         pageCount={sales.pageCount}

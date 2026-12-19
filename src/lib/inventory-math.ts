@@ -1,4 +1,5 @@
 import { fromPaise, toPaise } from "@/lib/payments-math";
+import type { Role } from "@/types";
 
 /** Tax on a paise amount at a percent rate, rounded to the nearest paisa. */
 export function gstOnPaise(basePaise: number, ratePercent: number) {
@@ -29,6 +30,43 @@ export function linePricing(unitBasePaise: number, gstRate: number, units: numbe
     gstPaise,
     totalPaise: basePaise + gstPaise,
   };
+}
+
+/**
+ * SKU-backed sales always use the catalog unit price. Account Specialists cannot
+ * submit a different price; Admin and Manager submissions are ignored and the
+ * catalog price is used instead. Discounts never change this value.
+ */
+export function lockedCatalogUnitPaise(
+  catalogPaise: number,
+  submittedRupees: number | string | undefined,
+  role: Role,
+) {
+  const catalog = Math.max(0, Math.round(Number(catalogPaise) || 0));
+  if (submittedRupees == null || String(submittedRupees) === "") return catalog;
+  const submitted = Number(submittedRupees);
+  if (!Number.isFinite(submitted) || submitted < 0) throw new Error("Enter a unit price");
+  if (role === "ACCOUNT_SPECIALIST" && toPaise(submitted) !== catalog) {
+    throw new Error("SKU unit price is locked to the catalog price");
+  }
+  return catalog;
+}
+
+/** Convert a line discount in rupees or percent into paise, clamped to the line subtotal. */
+export function lineDiscountPaise(
+  grossPaise: number,
+  discount: number,
+  mode: "amount" | "percent" = "amount",
+) {
+  const gross = Math.max(0, Math.round(grossPaise));
+  const value = Number(discount);
+  if (!Number.isFinite(value) || value < 0) throw new Error("Discount cannot be negative");
+  const paise =
+    mode === "percent"
+      ? Math.round((gross * Math.min(100, value)) / 100)
+      : toPaise(value);
+  if (paise > gross) throw new Error("Discount cannot exceed the line amount");
+  return paise;
 }
 
 export function unitPricing(unitBasePaise: number, gstRate: number) {
